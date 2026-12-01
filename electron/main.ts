@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, powerMonitor, session as electronSession, shell, WebContentsView } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeTheme, powerMonitor, session as electronSession, shell, WebContentsView } from "electron";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import electronUpdater from "electron-updater";
@@ -17,7 +18,9 @@ import {
   type UpdateState,
   type WebNav,
 } from "../shared/types";
-import { contactExpired, linkTarget, serverUrl, signInPageMeaning } from "../shared/rules";
+import { clockSkewMinutes, contactExpired, linkTarget, serverUrl, signInPageMeaning } from "../shared/rules";
+import { createReports } from "./reports";
+import { makeBackup, restoreBackup } from "./backup";
 import { isDay, localDay, registerBlock } from "../shared/register";
 import { clearSession, loadSession, saveSession } from "./store";
 import { createServer } from "./server";
@@ -47,6 +50,26 @@ if (!app.isPackaged) {
 if (!app.isPackaged && process.env.ILMWAYS_DEBUG_PORT) {
   app.commandLine.appendSwitch("remote-debugging-port", process.env.ILMWAYS_DEBUG_PORT);
 }
+
+/* ------------------------------------------------------------------ */
+/* Crash and error reports (Phase 7)                                   */
+/* ------------------------------------------------------------------ */
+
+const reports = createReports(app.getPath("userData"));
+// Native crash dumps stay on the PC (no upload); the next launch reports that the run ended.
+crashReporter.start({ uploadToServer: false });
+process.on("uncaughtException", (error) => {
+  console.error("[main]", error);
+  reports.add("error", error);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[main] unhandled rejection", reason);
+  reports.add("error", reason instanceof Error ? reason : new Error(String(reason)));
+});
+app.on("render-process-gone", (_event, _contents, details) => reports.add("crash", new Error(`A window stopped: ${details.reason} (exit ${details.exitCode})`)));
+app.on("child-process-gone", (_event, details) => {
+  if (details.reason !== "clean-exit") reports.add("crash", new Error(`The ${details.type} process stopped: ${details.reason}`));
+});
 
 const SERVER = serverUrl(process.env);
 const server = createServer(SERVER);
@@ -241,6 +264,7 @@ async function login(identifier: string, password: string): Promise<LoginResult>
   const token = reply.data.token;
   const described = await server.session(token);
   if (described.kind !== "ok") return { ok: false, message: "Signed in, but the school's details didn't load. Please try again." };
+  described.data.clockSkewMinutes = described.data.serverTime ? clockSkewMinutes(described.data.serverTime) : 0;
 
   const lastContact = new Date().toISOString();
   saveSession({ server: SERVER, token, session: described.data, lastContact });
@@ -298,6 +322,7 @@ async function doCheck() {
   const reply = await server.session(stored.token);
   if (reply.kind === "ok") {
     const lastContact = new Date().toISOString();
+    reply.data.clockSkewMinutes = reply.data.serverTime ? clockSkewMinutes(reply.data.serverTime) : 0;
     saveSession({ ...stored, session: reply.data, lastContact });
     const webShown = state.phase === "signed-in" ? state.webShown : false;
     setState({ phase: "signed-in", connection: "online", session: reply.data, lastContact, webShown });
@@ -348,6 +373,14 @@ const sync = createSync({
     const session = signedInSession();
     if (!session) return;
     const fees = feePermissionsOf(session);
+    // What went wrong here since last time, and this PC's own account of its work (Phase 7).
+    for (const report of reports.pending().slice(0, 10)) {
+      const reply = await server.report(token, report);
+      if (reply.kind !== "ok") break;
+      reports.sent(1);
+    }
+    void server.status(token, { pendingChanges: db.outboxCount(), lastSyncedAt: db.getMeta("lastSynced"), appVersion: app.getVersion() });
+
     const people = studentPermissionsOf(session);
     if ((fees.canView || people.canView) && Date.now() - Number(db.getMeta("schoolFetched") ?? 0) > 60 * 60_000) {
       const reply = await server.school(token);
@@ -701,6 +734,44 @@ ipcMain.handle("marks:save", (_event, examId: unknown, sectionId: unknown, cells
   }
   return saved(saveMarks(db, examId, sectionId, cells as Record<string, MarksCell>));
 });
+ipcMain.on("report:error", (_event, report: unknown) => {
+  const r = (report ?? {}) as { message?: unknown; stack?: unknown };
+  if (typeof r.message !== "string") return;
+  const error = new Error(r.message.slice(0, 2000));
+  error.stack = typeof r.stack === "string" ? r.stack.slice(0, 20_000) : error.stack;
+  reports.add("error", error);
+});
+ipcMain.handle("sync:retryAll", () => {
+  const db = offlineDb();
+  if (db) for (const issue of db.issues()) db.retryOp(issue.opId);
+  sendSyncStatus();
+  return sync.run();
+});
+ipcMain.handle("backup:make", async (_event, passphrase: unknown) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session?.school || !db || !win || typeof passphrase !== "string") return { ok: false, message: "unavailable" };
+  const backup = makeBackup(db, { schoolId: session.school.id, userId: session.user.id }, passphrase);
+  if (!backup.ok) return { ok: false, message: backup.error };
+  const day = new Date().toISOString().slice(0, 10);
+  const choice = await dialog.showSaveDialog(win, { defaultPath: `IlmWays backup ${day}.ilmways-backup`, filters: [{ name: "IlmWays backup", extensions: ["ilmways-backup"] }] });
+  if (choice.canceled || !choice.filePath) return { ok: false, message: "cancelled" };
+  fs.writeFileSync(choice.filePath, backup.file, { mode: 0o600 });
+  return { ok: true, count: backup.changes };
+});
+ipcMain.handle("backup:restore", async (_event, passphrase: unknown) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session?.school || !db || !win || typeof passphrase !== "string") return { ok: false, message: "unavailable" };
+  const choice = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "IlmWays backup", extensions: ["ilmways-backup"] }] });
+  if (choice.canceled || !choice.filePaths[0]) return { ok: false, message: "cancelled" };
+  const file = fs.readFileSync(choice.filePaths[0]);
+  const restored = restoreBackup(db, { schoolId: session.school.id }, file, passphrase);
+  if (!restored.ok) return { ok: false, message: restored.error };
+  // Send the restored changes at once, if online.
+  saved({ ok: true });
+  return { ok: true, count: restored.restored };
+});
 ipcMain.handle("print:html", (_event, html: unknown, size: unknown) => printHtml(html, size === "thermal" ? "thermal" : "a4"));
 
 if (!app.requestSingleInstanceLock()) {
@@ -712,8 +783,11 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("window-all-closed", () => app.quit());
+  // A clean quit: the next launch won't take this run for a crash.
+  app.on("will-quit", () => reports.endRun());
 
   void app.whenReady().then(async () => {
+    reports.startRun(app.getVersion());
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
         ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : [{ label: "File", submenu: [{ role: "quit" as const }] }]),

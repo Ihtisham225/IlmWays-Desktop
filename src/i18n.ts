@@ -242,6 +242,26 @@ const en = {
   nothingChanged: "Nothing has changed.",
   badMark: "A mark is not a number, or is over the paper's maximum (highlighted).",
   marksIssue: "Marks",
+
+  // Hardening
+  clockAhead: "This computer's clock is {minutes} minutes ahead of IlmWays. Registers and receipts take this computer's date: correct the clock in the computer's settings.",
+  clockBehind: "This computer's clock is {minutes} minutes behind IlmWays. Registers and receipts take this computer's date: correct the clock in the computer's settings.",
+  retryAll: "Try all again",
+  clockWrong: "Check the clock",
+  backupTitle: "Back up this computer's work",
+  backupBody: "Everything on IlmWays downloads again by itself. What can't is the work only this computer holds ({count} changes not sent yet) and its reserved receipt and admission numbers. Keep a backup on a USB stick when the internet is down for long.",
+  backupMake: "Make a backup",
+  backupRestoreButton: "Restore a backup",
+  backupChoosePassphrase: "Choose a passphrase (8 characters or more)",
+  backupEnterPassphrase: "The backup's passphrase",
+  backupSave: "Save the backup",
+  backupRestore: "Restore",
+  backupSaved: "Backup saved, with {count} changes not sent yet.",
+  backupRestored: "Restored {count} changes; they are sent when online.",
+  passphraseTooShort: "Choose a passphrase of 8 characters or more.",
+  wrongPassphrase: "That passphrase doesn't open this backup.",
+  notABackup: "That file isn't an IlmWays backup.",
+  otherSchool: "That backup is from another school.",
 };
 
 type Key = keyof typeof en;
@@ -479,6 +499,25 @@ const ur: Record<Key, string> = {
   nothingChanged: "کچھ نہیں بدلا۔",
   badMark: "کوئی نمبر عدد نہیں، یا پرچے کے کل نمبروں سے زیادہ ہے (نمایاں)۔",
   marksIssue: "نمبر",
+
+  clockAhead: "اس کمپیوٹر کی گھڑی IlmWays سے {minutes} منٹ آگے ہے۔ حاضری اور رسیدیں اسی کمپیوٹر کی تاریخ لیتی ہیں: کمپیوٹر کی ترتیبات میں گھڑی درست کریں۔",
+  clockBehind: "اس کمپیوٹر کی گھڑی IlmWays سے {minutes} منٹ پیچھے ہے۔ حاضری اور رسیدیں اسی کمپیوٹر کی تاریخ لیتی ہیں: کمپیوٹر کی ترتیبات میں گھڑی درست کریں۔",
+  retryAll: "سب دوبارہ بھیجیں",
+  clockWrong: "گھڑی درست کریں",
+  backupTitle: "اس کمپیوٹر کے کام کا بیک اپ",
+  backupBody: "IlmWays پر موجود سب کچھ خود دوبارہ ڈاؤن لوڈ ہو جاتا ہے۔ جو نہیں ہوتا وہ صرف اس کمپیوٹر کا کام ہے ({count} تبدیلیاں ابھی نہیں بھیجی گئیں) اور اس کے محفوظ رسید و داخلہ نمبر۔ انٹرنیٹ دیر تک بند ہو تو USB پر بیک اپ رکھیں۔",
+  backupMake: "بیک اپ بنائیں",
+  backupRestoreButton: "بیک اپ بحال کریں",
+  backupChoosePassphrase: "پاس فریز منتخب کریں (کم از کم 8 حروف)",
+  backupEnterPassphrase: "بیک اپ کا پاس فریز",
+  backupSave: "بیک اپ محفوظ کریں",
+  backupRestore: "بحال کریں",
+  backupSaved: "بیک اپ محفوظ ہو گیا، ابھی نہ بھیجی گئی {count} تبدیلیوں کے ساتھ۔",
+  backupRestored: "{count} تبدیلیاں بحال ہو گئیں؛ آن لائن ہوتے ہی بھیج دی جائیں گی۔",
+  passphraseTooShort: "کم از کم 8 حروف کا پاس فریز منتخب کریں۔",
+  wrongPassphrase: "یہ پاس فریز اس بیک اپ کو نہیں کھولتا۔",
+  notABackup: "یہ فائل IlmWays کا بیک اپ نہیں۔",
+  otherSchool: "یہ بیک اپ کسی اور اسکول کا ہے۔",
 };
 
 const ar: Record<Key, string> = {
@@ -714,6 +753,25 @@ const ar: Record<Key, string> = {
   nothingChanged: "لم يتغير شيء.",
   badMark: "إحدى الدرجات ليست رقمًا أو تتجاوز الحد الأقصى للورقة (مميزة).",
   marksIssue: "الدرجات",
+
+  clockAhead: "ساعة هذا الحاسوب متقدمة على IlmWays بمقدار {minutes} دقيقة. يأخذ الحضور والإيصالات تاريخ هذا الحاسوب: صحّح الساعة من إعدادات الحاسوب.",
+  clockBehind: "ساعة هذا الحاسوب متأخرة عن IlmWays بمقدار {minutes} دقيقة. يأخذ الحضور والإيصالات تاريخ هذا الحاسوب: صحّح الساعة من إعدادات الحاسوب.",
+  retryAll: "أعد إرسال الكل",
+  clockWrong: "تحقق من الساعة",
+  backupTitle: "نسخة احتياطية لعمل هذا الحاسوب",
+  backupBody: "كل ما على IlmWays يُنزَّل مجددًا تلقائيًا. ما لا يُنزَّل هو عمل هذا الحاسوب وحده ({count} تغييرات لم تُرسل بعد) وأرقام الإيصالات والقيد المحجوزة له. احتفظ بنسخة على ذاكرة USB إذا طال انقطاع الإنترنت.",
+  backupMake: "إنشاء نسخة احتياطية",
+  backupRestoreButton: "استعادة نسخة احتياطية",
+  backupChoosePassphrase: "اختر عبارة مرور (8 أحرف أو أكثر)",
+  backupEnterPassphrase: "عبارة مرور النسخة",
+  backupSave: "حفظ النسخة",
+  backupRestore: "استعادة",
+  backupSaved: "حُفظت النسخة، ومعها {count} تغييرات لم تُرسل بعد.",
+  backupRestored: "استُعيدت {count} تغييرات؛ تُرسل عند الاتصال.",
+  passphraseTooShort: "اختر عبارة مرور من 8 أحرف أو أكثر.",
+  wrongPassphrase: "عبارة المرور هذه لا تفتح النسخة.",
+  notABackup: "هذا الملف ليس نسخة احتياطية من IlmWays.",
+  otherSchool: "هذه النسخة من مدرسة أخرى.",
 };
 
 const dictionaries = { en, ur, ar } as const;

@@ -81,7 +81,7 @@ export function App({ locale }: { locale: Locale }) {
             }}
           />
         ) : native ? (
-          <Home offline={offline} lastContact={state.lastContact} sync={sync} canAttendance={canAttendance} canFees={canFees} canStudents={canStudents} canAdmit={has("student.create")} canMarks={canMarks} webShown={state.webShown} locale={locale} t={t} />
+          <Home offline={offline} lastContact={state.lastContact} sync={sync} canAttendance={canAttendance} canFees={canFees} canStudents={canStudents} canAdmit={has("student.create")} canMarks={canMarks} webShown={state.webShown} clockSkew={state.session.clockSkewMinutes ?? 0} locale={locale} t={t} />
         ) : offline && !state.webShown ? (
           // Online only (the platform admin): nothing works without the internet.
           <OnlineOnlyOffline t={t} />

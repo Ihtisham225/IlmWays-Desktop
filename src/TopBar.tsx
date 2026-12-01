@@ -1,5 +1,6 @@
 import type { AppState, NativeScreen, SyncStatus, UpdateState, WebNav } from "../shared/types";
 import { BAR_HEIGHT } from "../shared/types";
+import { CLOCK_SKEW_WARN_MINUTES } from "../shared/rules";
 import type { T } from "./i18n";
 import { Alert, ChevronDown, ChevronLeft, ChevronRight, CloudCheck, CloudOff, Reload, Spinner } from "./icons";
 import mark from "./lib/mark.svg";
@@ -108,6 +109,17 @@ export function TopBar({
           <span className="text-xs text-muted">{t("updating", { percent: update.percent })}</span>
         ) : null}
 
+        {signedIn && Math.abs(state.session.clockSkewMinutes ?? 0) >= CLOCK_SKEW_WARN_MINUTES ? (
+          <button
+            type="button"
+            title={t((state.session.clockSkewMinutes ?? 0) > 0 ? "clockAhead" : "clockBehind", { minutes: Math.abs(state.session.clockSkewMinutes ?? 0) })}
+            onClick={() => window.ilmways.setScreen("home")}
+            className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-amber-700 hover:bg-bar-hover dark:text-amber-400"
+          >
+            <Alert className="size-3.5" />
+            {t("clockWrong")}
+          </button>
+        ) : null}
         {signedIn && sync.available ? (
           <SyncIndicator sync={sync} offline={offline} t={t} />
         ) : (

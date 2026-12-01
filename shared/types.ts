@@ -10,6 +10,13 @@ export type SessionInfo = {
   onlineOnly: boolean;
   permissions: string[];
   syncTables: string[];
+  /** The server's clock when it answered (Phase 7). */
+  serverTime?: string;
+  /**
+   * How far this PC's clock was from the server's then, in minutes
+   * (positive: the PC is ahead). Worked out by the main process on arrival.
+   */
+  clockSkewMinutes?: number;
 };
 
 export type Connection = "checking" | "online" | "offline";
@@ -324,6 +331,12 @@ export type DesktopApi = {
   onSyncStatus(listener: (status: SyncStatus) => void): () => void;
   syncNow(): Promise<void>;
   retryIssue(opId: string): Promise<void>;
+  /** Every change the server refused, sent again. */
+  retryAllIssues(): Promise<void>;
+  /** Save this PC's unsent work to a file, encrypted with the passphrase; `count` changes. */
+  makeBackup(passphrase: string): Promise<{ ok: true; count: number } | { ok: false; message: string }>;
+  /** Put a backup's unsent work back on this PC; `count` changes restored. */
+  restoreBackup(passphrase: string): Promise<{ ok: true; count: number } | { ok: false; message: string }>;
   discardIssue(opId: string): Promise<void>;
 
   attendanceSetup(): Promise<AttendanceSetup>;
