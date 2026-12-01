@@ -4,13 +4,6 @@ import { translator, type Locale } from "./i18n";
 import { TopBar } from "./TopBar";
 import { SignIn } from "./screens/SignIn";
 import { SyncPage } from "./screens/SyncPage";
-import { Unavailable } from "./screens/Unavailable";
-import { Shell } from "./Shell";
-import { Attendance } from "./screens/Attendance";
-import { Fees } from "./screens/Fees";
-import { Students } from "./screens/Students";
-import { Admit } from "./screens/Admit";
-import { Marks } from "./screens/Marks";
 import mark from "./lib/mark.svg";
 
 const NO_SYNC: SyncStatus = { available: false, running: false, firstSyncDone: false, downloaded: 0, waiting: 0, issues: [], lastSynced: null, error: null };
@@ -43,37 +36,15 @@ export function App({ locale }: { locale: Locale }) {
 
   const signedIn = state.phase === "signed-in";
   const offline = signedIn && state.connection === "offline";
-  const has = (p: string) => signedIn && state.session.permissions.includes(p);
-  const [openStudent, setOpenStudent] = useState<string | null>(null);
   // One app, online or not: the web app's pages online; when the internet
   // drops, this PC's version of the same page, in the same frame. The main
   // process decides which page; this only draws it.
   const native: NativeScreen | null = signedIn && sync.available ? screen : null;
 
+  // The window's own page now is only Sync (from the bar); every other page is the website's, online or not.
   const page =
-    !signedIn || !native ? null : native === "sync" ? (
+    signedIn && native === "sync" ? (
       <SyncPage offline={offline} sync={sync} clockSkew={state.session.clockSkewMinutes ?? 0} locale={locale} t={t} />
-    ) : native === "unavailable" ? (
-      <Unavailable t={t} />
-    ) : !sync.firstSyncDone ? (
-      <Opening label={t("downloading", { count: sync.downloaded.toLocaleString(locale) })} />
-    ) : native === "attendance" ? (
-      <Attendance sync={sync} offline={offline} locale={locale} t={t} />
-    ) : native === "fees" ? (
-      <Fees sync={sync} locale={locale} t={t} />
-    ) : native === "students" ? (
-      <Students sync={sync} locale={locale} t={t} canAdmit={has("student.create")} canEdit={has("student.edit")} openId={openStudent} />
-    ) : native === "marks" ? (
-      <Marks sync={sync} offline={offline} t={t} />
-    ) : native === "admit" ? (
-      <Admit
-        locale={locale}
-        t={t}
-        onAdmitted={(id) => {
-          setOpenStudent(id);
-          window.ilmways.go("students");
-        }}
-      />
     ) : null;
 
   return (
@@ -85,9 +56,7 @@ export function App({ locale }: { locale: Locale }) {
         ) : state.phase === "signed-out" ? (
           <SignIn connection={state.connection} notice={state.notice} t={t} />
         ) : native && page ? (
-          <Shell screen={native} offline={offline} sync={sync} permissions={state.session.permissions} locale={locale} t={t}>
-            {page}
-          </Shell>
+          page
         ) : offline && !state.webShown ? (
           // Online only (the platform admin), or nothing downloaded yet: nothing works without the internet.
           <OnlineOnlyOffline t={t} />

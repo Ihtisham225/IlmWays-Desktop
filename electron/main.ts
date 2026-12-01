@@ -9,14 +9,13 @@ import {
   type Connection,
   type LoginResult,
   type NativeScreen,
-  type ReceiptSize,
   type SaveResult,
   type SessionInfo,
-  type StudentDetails,
   type MarksCell,
   type SignedOutNotice,
   type UpdateState,
   type WebNav,
+  type AdmitResult,
 } from "../shared/types";
 import { clockSkewMinutes, contactExpired, linkTarget, serverUrl, signInPageMeaning } from "../shared/rules";
 import { createReports } from "./reports";
@@ -26,10 +25,11 @@ import { clearSession, loadSession, saveSession } from "./store";
 import { createServer } from "./server";
 import { closeOffline, currentOffline, offlineFor } from "./offline";
 import { createSync } from "./sync";
-import { addReceiptBlock, collect, feeSetup, ledger, receipt, receiptsLeft, saveSchool, searchStudents } from "./fees";
+import { addReceiptBlock, collect, receipt, receiptsLeft, saveSchool } from "./fees";
 import { RECEIPT_TOP_UP } from "../shared/fees";
 import { marksGrid, marksSetup, saveMarks } from "./marks";
-import { addAdmissionBlock, admissionLetter, admissionNosLeft, admit, admitSetup, editStudent, profile, saveAdmissionForm } from "./students";
+import { feesPage, receiptKeyFor, studentRows } from "./website";
+import { addAdmissionBlock, admissionNosLeft, admit, admitSetup, saveAdmissionForm } from "./students";
 
 const { autoUpdater } = electronUpdater;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -97,92 +97,51 @@ function setState(next: AppState) {
   layoutWeb();
   if (state.phase !== "signed-in") return;
   const nowOffline = state.connection === "offline";
-  if (!wasOffline && nowOffline) continueOffline();
-  if (wasOffline && state.connection === "online") continueOnline();
-  // Started without the internet: the web app was never loaded, so the first page that works offline shows.
-  if (nowOffline && !state.webShown && screen === null) {
-    const first = firstOfflinePage(state.session);
-    if (first) showOffline(first);
-  }
+  // The website's own pages carry on through a drop: they are told, and draw
+  // themselves from this PC's copy (src/lib/desktop-bridge.ts in ilmways).
+  if (nowOffline !== wasOffline) web?.webContents.send("web:connection", nowOffline ? "offline" : "online");
+  // Started without the internet: the website opens from the copy its service worker keeps.
+  if (nowOffline && !state.webShown) void openWebOffline();
 }
 
+/** The website without the internet: its last page, from the copy kept on this PC. */
+async function openWebOffline() {
+  if (state.phase !== "signed-in" || state.webShown || openingOffline) return;
+  openingOffline = true;
+  try {
+    const last = currentOffline()?.getMeta("lastWebUrl");
+    const url = last && new URL(last).origin === new URL(SERVER).origin ? last : `${SERVER}/dashboard`;
+    await ensureWeb().webContents.loadURL(url);
+    if (state.phase === "signed-in") setState({ ...state, webShown: true });
+  } catch {
+    // Nothing kept yet (the app was never online on this PC since this version): the window says so.
+  } finally {
+    openingOffline = false;
+  }
+}
+let openingOffline = false;
+
 /* ------------------------------------------------------------------ */
-/* One app, online or not (as UC Ultra)                                */
+/* The website's pages that work offline                               */
 /* ------------------------------------------------------------------ */
 
 /**
- * Online, every page is the web app's. When the internet drops, the page
- * being looked at carries on: if it is one of the pages that work offline,
- * this PC's version of it takes its place in the same frame, with a small
- * "Offline" line; any other page stays as it was loaded. When the internet
- * comes back, the same page carries on online. Nothing else moves.
+ * The IlmWays website's own pages that keep working without the internet,
+ * inside this app (docs/DESKTOP-PLAN.md): its service worker keeps them on
+ * the PC, and they draw themselves from this PC's copy of the school
+ * through the bridge. Nothing here switches pages: the connection only
+ * changes the bar's status, and what each page shows.
  */
-const OFFLINE_PAGES: { path: RegExp; screen: NativeScreen; route: string; needs: string[] }[] = [
-  { path: /^\/fees\/collect$/, screen: "fees", route: "/fees/collect", needs: ["fee.collect", "fee.view"] },
-  { path: /^\/attendance$/, screen: "attendance", route: "/attendance", needs: ["attendance.mark", "attendance.view"] },
-  { path: /^\/students\/new$/, screen: "admit", route: "/students/new", needs: ["student.create"] },
-  { path: /^\/students(\/[0-9a-f-]{36})?$/, screen: "students", route: "/students", needs: ["student.view"] },
-  { path: /^\/exams(\/[0-9a-f-]{36}(\/marks)?)?$/, screen: "marks", route: "/exams", needs: ["marks.enter", "marks.view"] },
+const OFFLINE_PAGES: { route: string; needs: string[] }[] = [
+  { route: "/students", needs: ["student.view"] },
+  { route: "/attendance", needs: ["attendance.mark", "attendance.view"] },
+  { route: "/fees/collect", needs: ["fee.collect", "fee.view"] },
+  // Any id keeps the receipt page: the service worker keeps one copy for all ids.
+  { route: "/fees/receipts/00000000-0000-0000-0000-000000000000", needs: ["fee.collect", "fee.view"] },
+  { route: "/students/new", needs: ["student.create"] },
+  { route: "/exams", needs: ["marks.enter", "marks.view"] },
+  { route: "/exams/00000000-0000-0000-0000-000000000000/marks", needs: ["marks.enter", "marks.view"] },
 ];
-const routeOf = (s: NativeScreen | null) => OFFLINE_PAGES.find((p) => p.screen === s)?.route ?? null;
-
-/** This PC's screen for a web page, when there is one this person may use and the copy is ready. */
-function offlinePageFor(url: string | undefined): NativeScreen | null {
-  const session = signedInSession();
-  if (!session || !url) return null;
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return null;
-  }
-  if (target.origin !== new URL(SERVER).origin) return null;
-  const page = OFFLINE_PAGES.find((p) => p.path.test(target.pathname.replace(/\/$/, "")));
-  const status = sync.status();
-  if (!page || !status.available || !status.firstSyncDone || !page.needs.some((p) => session.permissions.includes(p))) return null;
-  return page.screen;
-}
-
-function firstOfflinePage(session: SessionInfo): NativeScreen | null {
-  const status = sync.status();
-  if (!status.available || !status.firstSyncDone) return null;
-  return OFFLINE_PAGES.find((p) => p.needs.some((n) => session.permissions.includes(n)))?.screen ?? null;
-}
-
-/** The screen showing is there because the internet dropped (and goes when it is back). */
-let shownForOffline = false;
-/** The screen showing has unsaved changes: coming back online waits for them. */
-let screenBusy = false;
-/** The web page that failed to load offline, to load when the internet is back. */
-let failedUrl: string | null = null;
-
-function showOffline(next: NativeScreen) {
-  shownForOffline = true;
-  setScreen(next);
-}
-
-function continueOffline() {
-  if (screen !== null || !web) return;
-  const page = offlinePageFor(web.webContents.getURL());
-  if (page) showOffline(page);
-}
-
-function continueOnline() {
-  if (!shownForOffline || screenBusy || screen === null) return;
-  openOnline(screen === "unavailable" ? failedUrl : routeOf(screen));
-}
-
-/** Back to the web app, at this page's own address there. */
-function openOnline(route: string | null) {
-  shownForOffline = false;
-  failedUrl = null;
-  if (state.phase === "signed-in" && state.webShown && web) {
-    if (route) void web.webContents.loadURL(route.startsWith("http") ? route : `${SERVER}${route}`);
-  } else {
-    void claimWeb(route && !route.startsWith("http") ? route : undefined);
-  }
-  setScreen(null);
-}
 
 function setConnection(connection: Connection) {
   if (state.phase === "signed-in" || state.phase === "signed-out") {
@@ -208,7 +167,11 @@ function ensureWeb(): WebContentsView {
   web = new WebContentsView({
     webPreferences: {
       partition: WEB_PARTITION,
-      // The web app gets nothing from Electron: no preload, no Node, sandboxed.
+      // The website gets no Node and no window API, sandboxed. Its only way
+      // out is the narrow offline bridge (preload.ts, exposeWebBridge), on
+      // the website's own origin, every call checked again here.
+      preload: path.join(__dirname, "preload.cjs"),
+      additionalArguments: [`--ilmways-origin=${new URL(SERVER).origin}`],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -225,20 +188,13 @@ function ensureWeb(): WebContentsView {
   });
   contents.on("will-navigate", (event, url) => {
     const where = linkTarget(url, SERVER);
-    if (where === "window") {
-      // Offline, a page that works offline opens here instead of failing.
-      const page = state.phase === "signed-in" && state.connection === "offline" ? offlinePageFor(url) : null;
-      if (page) {
-        event.preventDefault();
-        showOffline(page);
-      }
-      return;
-    }
+    if (where === "window") return;
     event.preventDefault();
     if (where === "browser") void shell.openExternal(url);
   });
   contents.on("did-navigate", (_event, url) => {
     sendWebNav();
+    rememberPage(url);
     void onWebNavigated(url);
   });
   contents.on("page-title-updated", sendWebNav);
@@ -247,24 +203,29 @@ function ensureWeb(): WebContentsView {
   contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
     if (!isMainFrame) return;
     sendWebNav();
+    rememberPage(url);
     void onWebNavigated(url);
   });
-  contents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
+  contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
     // -3 is an aborted load (a redirect, a new navigation): not a network problem.
-    if (!isMainFrame || code === -3) return;
-    void check().then(() => {
-      if (state.phase !== "signed-in" || state.connection !== "offline" || screen !== null) return;
-      // A page opened without the internet: this PC's version of it, or a word that it needs the internet.
-      const page = offlinePageFor(url);
-      if (!page) failedUrl = url;
-      showOffline(page ?? "unavailable");
-    });
+    if (isMainFrame && code !== -3) void check();
   });
   layoutWeb();
   return web;
 }
 
 let claimRetried = false;
+
+/** The website's page last shown, to open at when the app starts without the internet. */
+function rememberPage(url: string) {
+  try {
+    const target = new URL(url);
+    if (target.origin !== new URL(SERVER).origin || target.pathname === "/login" || target.pathname.startsWith("/web-session")) return;
+    currentOffline()?.setMeta("lastWebUrl", target.href);
+  } catch {
+    /* not a page */
+  }
+}
 
 async function onWebNavigated(url: string) {
   const meaning = signInPageMeaning(url, SERVER);
@@ -473,7 +434,6 @@ function sendSyncStatus() {
 
 function setScreen(next: NativeScreen | null) {
   screen = next;
-  if (next === null) screenBusy = false;
   win?.webContents.send("screen", screen);
   layoutWeb();
 }
@@ -534,33 +494,6 @@ function collectFee(input: unknown) {
   // One write path (D8): saved here first, sent at once when online.
   void sync.run();
   return { ok: true as const, receiptKey: result.receiptKey };
-}
-
-/**
- * Print a page the window drew, in a hidden window of its own: no scripts,
- * no navigation, nothing but the page. A4, or an 80 mm thermal roll.
- */
-async function printHtml(html: unknown, size: ReceiptSize): Promise<SaveResult> {
-  if (typeof html !== "string" || html.length > 5_000_000) return { ok: false, message: "unavailable" };
-  const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
-  page.webContents.on("will-navigate", (event) => event.preventDefault());
-  page.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  try {
-    await page.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    return await new Promise<SaveResult>((resolve) =>
-      page.webContents.print(
-        {
-          silent: false,
-          printBackground: true,
-          margins: { marginType: size === "thermal" ? "none" : "default" },
-          pageSize: size === "thermal" ? { width: 80_000, height: 297_000 } : "A4",
-        },
-        (ok, reason) => resolve(ok || reason === "cancelled" ? { ok: true } : { ok: false, message: reason }),
-      ),
-    );
-  } finally {
-    page.destroy();
-  }
 }
 
 const permissionsOf = (session: SessionInfo) => ({
@@ -692,29 +625,127 @@ ipcMain.handle("update:get", () => updateState);
 ipcMain.on("update:install", () => autoUpdater.quitAndInstall());
 ipcMain.handle("app:version", () => app.getVersion());
 
-const SCREENS = new Set<NativeScreen>(["sync", "attendance", "fees", "students", "admit", "marks", "unavailable"]);
-ipcMain.on("screen:set", (_event, next: unknown) => {
-  if (next === null) return openOnline(null);
-  if (SCREENS.has(next as NativeScreen)) setScreen(next as NativeScreen);
-});
+const SCREENS = new Set<NativeScreen>(["sync"]);
+ipcMain.on("screen:set", (_event, next: unknown) => setScreen(SCREENS.has(next as NativeScreen) ? (next as NativeScreen) : null));
 ipcMain.on("web:back", () => web?.webContents.navigationHistory.goBack());
 // This PC's sidebar: online, a page opens on the web app; offline (or the
 // sync page), it opens here.
+/* ------------------------------------------------------------------ */
+/* The website's bridge to the offline copy                            */
+/* ------------------------------------------------------------------ */
+
+/** A call from the IlmWays website in the web view, and nothing else. */
+function fromWebsite(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!web || event.sender !== web.webContents) return false;
+  try {
+    return new URL(event.senderFrame?.url ?? "").origin === new URL(SERVER).origin;
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.on("web:connection", (event) => {
+  event.returnValue = fromWebsite(event) && state.phase === "signed-in" && state.connection === "offline" ? "offline" : "online";
+});
+ipcMain.on("web:version", (event) => {
+  event.returnValue = fromWebsite(event) ? app.getVersion() : "";
+});
+ipcMain.handle("web:offlinePaths", (event) => {
+  const session = signedInSession();
+  if (!fromWebsite(event) || !session || !sync.status().firstSyncDone) return [];
+  return OFFLINE_PAGES.filter((p) => p.needs.some((n) => session.permissions.includes(n))).map((p) => p.route);
+});
+ipcMain.handle("web:students:list", (event) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!fromWebsite(event) || !session || !db || !session.permissions.includes("student.view")) return [];
+  return studentRows(db);
+});
+
+/** A bridge call only the website may make; anyone else gets `refused`. */
+function webHandle<T>(channel: string, refused: T, handler: (...args: unknown[]) => T | Promise<T>) {
+  ipcMain.handle(channel, (event, ...args: unknown[]) => (fromWebsite(event) ? handler(...args) : refused));
+}
+
+webHandle("web:attendance:setup", null, () => attendanceSetup());
+webHandle("web:attendance:register", null, (sectionId, date) => attendanceRegister(sectionId, date));
+// saveRegister checks the person's permissions and the day itself.
+webHandle("web:attendance:save", { ok: false, message: "unavailable" } as SaveResult, (input) => saveRegister(input));
+
+webHandle("web:fees:page", null, (input) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  const raw = (input ?? {}) as Record<string, unknown>;
+  const id = (v: unknown) => (typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v) ? v : null);
+  if (!session || !db || !feePermissionsOf(session).canCollect) return null;
+  return feesPage(
+    db,
+    { q: typeof raw.q === "string" ? raw.q.slice(0, 80) : "", classId: id(raw.classId), sectionId: id(raw.sectionId), studentId: id(raw.studentId) },
+    localDay(),
+    true,
+  );
+});
+webHandle("web:fees:collect", { ok: false, message: "unavailable" } as { ok: false; message: string } | { ok: true; receiptId: string }, (input) => {
+  const result = collectFee(input);
+  return result.ok ? { ok: true as const, receiptId: result.receiptKey.replace(/^op:/, "") } : result;
+});
+webHandle("web:fees:receipt", null, (id) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !feePermissionsOf(session).canView || typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+  return receipt(db, receiptKeyFor(db, id));
+});
+
+webHandle("web:students:admitSetup", null, () => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !studentPermissionsOf(session).canAdmit) return null;
+  const setup = admitSetup(db, localDay());
+  const counts = new Map(
+    (db.db.prepare("select class_id as classId, count(*) as n from enrollments where status = 'active' group by class_id").all() as { classId: string; n: number }[]).map(
+      (r) => [r.classId, r.n],
+    ),
+  );
+  return { ...setup, classes: setup.classes.map((k) => ({ ...k, students: counts.get(k.id) ?? 0 })) };
+});
+webHandle("web:students:admit", { ok: false, message: "unavailable" } as AdmitResult, (fields) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !studentPermissionsOf(session).canAdmit) return { ok: false, message: "unavailable" };
+  if (!fields || typeof fields !== "object") return { ok: false, message: "stale" };
+  const { opId: _op, ...result } = admit(db, { fields: fields as Record<string, string> }, localDay());
+  void _op;
+  return saved(result);
+});
+
+const canMarks = (session: SessionInfo) => session.permissions.some((p) => p === "marks.view" || p === "marks.enter");
+webHandle("web:marks:setup", null, () => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !canMarks(session)) return null;
+  const current = db.db.prepare("select name from academic_sessions where is_current = 1 and archived_at is null limit 1").get() as { name: string } | undefined;
+  return { ...marksSetup(db, session.permissions.includes("marks.enter")), sessionName: current?.name ?? null };
+});
+webHandle("web:marks:grid", null, (examId, sectionId) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !canMarks(session) || typeof examId !== "string" || typeof sectionId !== "string") return null;
+  return marksGrid(db, examId, sectionId);
+});
+webHandle("web:marks:save", { ok: false, message: "unavailable" } as SaveResult, (examId, sectionId, cells) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !session.permissions.includes("marks.enter") || typeof examId !== "string" || typeof sectionId !== "string" || !cells || typeof cells !== "object") {
+    return { ok: false, message: "unavailable" };
+  }
+  return saved(saveMarks(db, examId, sectionId, cells as Record<string, MarksCell>));
+});
+
 // The page may be chosen before the window has loaded (a start without the internet): it asks on load.
 ipcMain.handle("screen:get", () => screen);
-ipcMain.on("screen:go", (_event, next: unknown) => {
-  if (!SCREENS.has(next as NativeScreen) || state.phase !== "signed-in") return;
-  const target = next as NativeScreen;
-  const route = routeOf(target);
-  if (state.connection !== "offline" && route) return openOnline(route);
-  shownForOffline = state.connection === "offline";
-  setScreen(target);
-});
-ipcMain.on("screen:busy", (_event, busy: unknown) => {
-  screenBusy = busy === true;
-  // Saved while back online: carry on online now.
-  if (!screenBusy && state.phase === "signed-in" && state.connection === "online") continueOnline();
-});
+// Only the Sync page is the window's own now; every other page is the website's.
+ipcMain.on("screen:go", (_event, next: unknown) => setScreen(next === "sync" ? "sync" : null));
+ipcMain.on("screen:busy", () => {});
 ipcMain.on("web:forward", () => web?.webContents.navigationHistory.goForward());
 ipcMain.on("web:reload", () => web?.webContents.reload());
 ipcMain.on("menu:account", (_event, at: unknown, labels: unknown) => {
@@ -743,76 +774,6 @@ ipcMain.handle("sync:retry", (_event, opId: unknown) => {
 ipcMain.handle("sync:discard", (_event, opId: unknown) => {
   if (typeof opId === "string") currentOffline()?.discardOp(opId);
   sendSyncStatus();
-});
-ipcMain.handle("attendance:setup", () => attendanceSetup());
-ipcMain.handle("attendance:register", (_event, sectionId: unknown, date: unknown) => attendanceRegister(sectionId, date));
-ipcMain.handle("attendance:save", (_event, input: unknown) => saveRegister(input));
-ipcMain.handle("fees:setup", () => {
-  const session = signedInSession();
-  const db = offlineDb();
-  return session && db ? feeSetup(db, feePermissionsOf(session), localDay()) : null;
-});
-ipcMain.handle("fees:search", (_event, query: unknown) => {
-  const db = offlineDb();
-  return db && typeof query === "string" ? searchStudents(db, query.slice(0, 80)) : [];
-});
-ipcMain.handle("fees:ledger", (_event, studentId: unknown) => {
-  const db = offlineDb();
-  return db && typeof studentId === "string" ? ledger(db, studentId) : null;
-});
-ipcMain.handle("fees:collect", (_event, input: unknown) => collectFee(input));
-ipcMain.handle("fees:receipt", (_event, key: unknown) => {
-  const db = offlineDb();
-  return db && typeof key === "string" ? receipt(db, key) : null;
-});
-ipcMain.handle("students:admitSetup", () => {
-  const session = signedInSession();
-  const db = offlineDb();
-  return session && db && studentPermissionsOf(session).canAdmit ? admitSetup(db, localDay()) : null;
-});
-ipcMain.handle("students:admit", (_event, input: unknown) => {
-  const session = signedInSession();
-  const db = offlineDb();
-  if (!session || !db || !studentPermissionsOf(session).canAdmit) return { ok: false, message: "unavailable" };
-  const fields = (input as { fields?: unknown } | null)?.fields;
-  if (!fields || typeof fields !== "object") return { ok: false, message: "stale" };
-  const { opId: _op, ...result } = admit(db, { fields: fields as Record<string, string> }, localDay());
-  void _op;
-  return saved(result);
-});
-ipcMain.handle("students:profile", (_event, studentId: unknown) => {
-  const db = offlineDb();
-  return db && typeof studentId === "string" ? profile(db, studentId) : null;
-});
-ipcMain.handle("students:edit", (_event, studentId: unknown, details: unknown) => {
-  const session = signedInSession();
-  const db = offlineDb();
-  if (!session || !db || !studentPermissionsOf(session).canEdit || typeof studentId !== "string" || !details || typeof details !== "object") {
-    return { ok: false, message: "unavailable" };
-  }
-  return saved(editStudent(db, studentId, details as StudentDetails));
-});
-ipcMain.handle("students:letter", (_event, studentId: unknown) => {
-  const db = offlineDb();
-  return db && typeof studentId === "string" ? admissionLetter(db, studentId) : null;
-});
-ipcMain.handle("marks:setup", () => {
-  const session = signedInSession();
-  const db = offlineDb();
-  if (!session || !db || !session.permissions.some((p) => p === "marks.view" || p === "marks.enter")) return null;
-  return marksSetup(db, session.permissions.includes("marks.enter"));
-});
-ipcMain.handle("marks:grid", (_event, examId: unknown, sectionId: unknown) => {
-  const db = offlineDb();
-  return db && typeof examId === "string" && typeof sectionId === "string" ? marksGrid(db, examId, sectionId) : null;
-});
-ipcMain.handle("marks:save", (_event, examId: unknown, sectionId: unknown, cells: unknown) => {
-  const session = signedInSession();
-  const db = offlineDb();
-  if (!session || !db || !session.permissions.includes("marks.enter") || typeof examId !== "string" || typeof sectionId !== "string" || !cells || typeof cells !== "object") {
-    return { ok: false, message: "unavailable" };
-  }
-  return saved(saveMarks(db, examId, sectionId, cells as Record<string, MarksCell>));
 });
 ipcMain.on("report:error", (_event, report: unknown) => {
   const r = (report ?? {}) as { message?: unknown; stack?: unknown };
@@ -852,7 +813,6 @@ ipcMain.handle("backup:restore", async (_event, passphrase: unknown) => {
   saved({ ok: true });
   return { ok: true, count: restored.restored };
 });
-ipcMain.handle("print:html", (_event, html: unknown, size: unknown) => printHtml(html, size === "thermal" ? "thermal" : "a4"));
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
