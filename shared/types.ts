@@ -264,7 +264,7 @@ export type AdmissionLetterView = {
 };
 
 /** The window's own screens over the web app. */
-export type NativeScreen = "home" | "attendance" | "fees" | "students" | "admit";
+export type NativeScreen = "home" | "attendance" | "fees" | "students" | "admit" | "marks";
 
 export type DesktopApi = {
   getState(): Promise<AppState>;

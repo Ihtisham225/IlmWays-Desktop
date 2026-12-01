@@ -24,6 +24,7 @@ export function Home({
   canFees,
   canStudents,
   canAdmit,
+  webShown,
   locale,
   t,
 }: {
@@ -34,6 +35,8 @@ export function Home({
   canFees: boolean;
   canStudents: boolean;
   canAdmit: boolean;
+  /** The web app is loaded behind this screen, to go back to. */
+  webShown: boolean;
   locale: Locale;
   t: T;
 }) {
@@ -93,7 +96,7 @@ export function Home({
             {sync.running || retrying ? <Spinner className="size-3.5" /> : null}
             {offline ? t("tryAgain") : t("syncNow")}
           </button>
-          {!offline ? (
+          {webShown ? (
             <button type="button" onClick={() => window.ilmways.setScreen(null)} className="rounded-md px-3 py-1.5 text-sm text-brand hover:underline">
               {t("backToWeb")}
             </button>

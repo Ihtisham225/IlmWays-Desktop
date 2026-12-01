@@ -45,7 +45,11 @@ export function App({ locale }: { locale: Locale }) {
   const canStudents = has("student.view");
   const [openStudent, setOpenStudent] = useState<string | null>(null);
   // Offline, the offline work shows by itself; online, when chosen from the bar.
-  const native: NativeScreen | null = signedIn && sync.available ? (screen ?? (offline ? "home" : null)) : null;
+  // The connection never changes the page: the web app stays where it is, and
+  // the PC's own screens open from it (or from the bar's status). Only when the
+  // web app was never loaded (started without the internet) does the offline
+  // work show in its place.
+  const native: NativeScreen | null = signedIn && sync.available ? (screen ?? (offline && !state.webShown ? "home" : null)) : null;
 
   return (
     <div className="flex h-full flex-col">
@@ -73,8 +77,8 @@ export function App({ locale }: { locale: Locale }) {
             }}
           />
         ) : native ? (
-          <Home offline={offline} lastContact={state.lastContact} sync={sync} canAttendance={canAttendance} canFees={canFees} canStudents={canStudents} canAdmit={has("student.create")} locale={locale} t={t} />
-        ) : offline ? (
+          <Home offline={offline} lastContact={state.lastContact} sync={sync} canAttendance={canAttendance} canFees={canFees} canStudents={canStudents} canAdmit={has("student.create")} webShown={state.webShown} locale={locale} t={t} />
+        ) : offline && !state.webShown ? (
           // Online only (the platform admin): nothing works without the internet.
           <OnlineOnlyOffline t={t} />
         ) : !state.webShown ? (
