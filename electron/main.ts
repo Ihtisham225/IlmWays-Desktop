@@ -95,13 +95,93 @@ function setState(next: AppState) {
   sendSyncStatus();
   win?.webContents.send("state", state);
   layoutWeb();
-  // Back online with the web app open: pages that failed while offline load again.
-  // Back online: a page that failed to load while offline loads again. A page
-  // that was showing all along is left alone, so nothing typed into it is lost.
-  if (wasOffline && state.phase === "signed-in" && state.connection === "online" && state.webShown && webFailed) {
-    webFailed = false;
-    web?.webContents.reload();
+  if (state.phase !== "signed-in") return;
+  const nowOffline = state.connection === "offline";
+  if (!wasOffline && nowOffline) continueOffline();
+  if (wasOffline && state.connection === "online") continueOnline();
+  // Started without the internet: the web app was never loaded, so the first page that works offline shows.
+  if (nowOffline && !state.webShown && screen === null) {
+    const first = firstOfflinePage(state.session);
+    if (first) showOffline(first);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* One app, online or not (as UC Ultra)                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Online, every page is the web app's. When the internet drops, the page
+ * being looked at carries on: if it is one of the pages that work offline,
+ * this PC's version of it takes its place in the same frame, with a small
+ * "Offline" line; any other page stays as it was loaded. When the internet
+ * comes back, the same page carries on online. Nothing else moves.
+ */
+const OFFLINE_PAGES: { path: RegExp; screen: NativeScreen; route: string; needs: string[] }[] = [
+  { path: /^\/fees\/collect$/, screen: "fees", route: "/fees/collect", needs: ["fee.collect", "fee.view"] },
+  { path: /^\/attendance$/, screen: "attendance", route: "/attendance", needs: ["attendance.mark", "attendance.view"] },
+  { path: /^\/students\/new$/, screen: "admit", route: "/students/new", needs: ["student.create"] },
+  { path: /^\/students(\/[0-9a-f-]{36})?$/, screen: "students", route: "/students", needs: ["student.view"] },
+  { path: /^\/exams(\/[0-9a-f-]{36}(\/marks)?)?$/, screen: "marks", route: "/exams", needs: ["marks.enter", "marks.view"] },
+];
+const routeOf = (s: NativeScreen | null) => OFFLINE_PAGES.find((p) => p.screen === s)?.route ?? null;
+
+/** This PC's screen for a web page, when there is one this person may use and the copy is ready. */
+function offlinePageFor(url: string | undefined): NativeScreen | null {
+  const session = signedInSession();
+  if (!session || !url) return null;
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return null;
+  }
+  if (target.origin !== new URL(SERVER).origin) return null;
+  const page = OFFLINE_PAGES.find((p) => p.path.test(target.pathname.replace(/\/$/, "")));
+  const status = sync.status();
+  if (!page || !status.available || !status.firstSyncDone || !page.needs.some((p) => session.permissions.includes(p))) return null;
+  return page.screen;
+}
+
+function firstOfflinePage(session: SessionInfo): NativeScreen | null {
+  const status = sync.status();
+  if (!status.available || !status.firstSyncDone) return null;
+  return OFFLINE_PAGES.find((p) => p.needs.some((n) => session.permissions.includes(n)))?.screen ?? null;
+}
+
+/** The screen showing is there because the internet dropped (and goes when it is back). */
+let shownForOffline = false;
+/** The screen showing has unsaved changes: coming back online waits for them. */
+let screenBusy = false;
+/** The web page that failed to load offline, to load when the internet is back. */
+let failedUrl: string | null = null;
+
+function showOffline(next: NativeScreen) {
+  shownForOffline = true;
+  setScreen(next);
+}
+
+function continueOffline() {
+  if (screen !== null || !web) return;
+  const page = offlinePageFor(web.webContents.getURL());
+  if (page) showOffline(page);
+}
+
+function continueOnline() {
+  if (!shownForOffline || screenBusy || screen === null) return;
+  openOnline(screen === "unavailable" ? failedUrl : routeOf(screen));
+}
+
+/** Back to the web app, at this page's own address there. */
+function openOnline(route: string | null) {
+  shownForOffline = false;
+  failedUrl = null;
+  if (state.phase === "signed-in" && state.webShown && web) {
+    if (route) void web.webContents.loadURL(route.startsWith("http") ? route : `${SERVER}${route}`);
+  } else {
+    void claimWeb(route && !route.startsWith("http") ? route : undefined);
+  }
+  setScreen(null);
 }
 
 function setConnection(connection: Connection) {
@@ -145,14 +225,20 @@ function ensureWeb(): WebContentsView {
   });
   contents.on("will-navigate", (event, url) => {
     const where = linkTarget(url, SERVER);
-    if (where === "window") return;
+    if (where === "window") {
+      // Offline, a page that works offline opens here instead of failing.
+      const page = state.phase === "signed-in" && state.connection === "offline" ? offlinePageFor(url) : null;
+      if (page) {
+        event.preventDefault();
+        showOffline(page);
+      }
+      return;
+    }
     event.preventDefault();
     if (where === "browser") void shell.openExternal(url);
   });
   contents.on("did-navigate", (_event, url) => {
-    webFailed = false;
     sendWebNav();
-    if (openNativeFor(url)) return;
     void onWebNavigated(url);
   });
   contents.on("page-title-updated", sendWebNav);
@@ -161,16 +247,17 @@ function ensureWeb(): WebContentsView {
   contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
     if (!isMainFrame) return;
     sendWebNav();
-    if (openNativeFor(url)) return;
     void onWebNavigated(url);
   });
-  contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
+  contents.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
     // -3 is an aborted load (a redirect, a new navigation): not a network problem.
     if (!isMainFrame || code === -3) return;
-    webFailed = true;
     void check().then(() => {
-      // A page that needs the internet, opened without it: show what still works here instead of an error.
-      if (state.phase === "signed-in" && state.connection === "offline" && screen === null) setScreen("home");
+      if (state.phase !== "signed-in" || state.connection !== "offline" || screen !== null) return;
+      // A page opened without the internet: this PC's version of it, or a word that it needs the internet.
+      const page = offlinePageFor(url);
+      if (!page) failedUrl = url;
+      showOffline(page ?? "unavailable");
     });
   });
   layoutWeb();
@@ -178,43 +265,6 @@ function ensureWeb(): WebContentsView {
 }
 
 let claimRetried = false;
-/** The web view's last page failed to load (offline): it is loaded again when the internet is back. */
-let webFailed = false;
-
-/**
- * The web app's pages for the work that goes on offline open this PC's own
- * screens instead, online or not, so losing the internet on them changes
- * nothing but the bar's status. The web view steps back to the page it
- * came from; the bar's back button returns to it.
- */
-const NATIVE_PAGES: { path: RegExp; screen: NativeScreen; needs: string[] }[] = [
-  { path: /^\/fees\/collect$/, screen: "fees", needs: ["fee.collect", "fee.view"] },
-  { path: /^\/attendance$/, screen: "attendance", needs: ["attendance.mark", "attendance.view"] },
-  { path: /^\/students\/new$/, screen: "admit", needs: ["student.create"] },
-  { path: /^\/students$/, screen: "students", needs: ["student.view"] },
-  { path: /^\/exams\/[0-9a-f-]{36}\/marks$/, screen: "marks", needs: ["marks.enter", "marks.view"] },
-];
-
-function openNativeFor(url: string): boolean {
-  const session = signedInSession();
-  if (!session || !web) return false;
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return false;
-  }
-  if (target.origin !== new URL(SERVER).origin) return false;
-  const path = target.pathname.replace(/\/$/, "");
-  const page = NATIVE_PAGES.find((p) => p.path.test(path));
-  const status = sync.status();
-  if (!page || !status.available || !status.firstSyncDone || !page.needs.some((p) => session.permissions.includes(p))) return false;
-  setScreen(page.screen);
-  const history = web.webContents.navigationHistory;
-  if (history.canGoBack()) history.goBack();
-  else void web.webContents.loadURL(`${SERVER}/dashboard`);
-  return true;
-}
 
 async function onWebNavigated(url: string) {
   const meaning = signInPageMeaning(url, SERVER);
@@ -239,7 +289,18 @@ async function onWebNavigated(url: string) {
 }
 
 /** Sign the web view in with a fresh one-minute code and show it. */
-async function claimWeb() {
+let claiming: Promise<void> | null = null;
+/** The page to open the web app at, once signed in (where this PC's version of it was). */
+let claimTo: string | undefined;
+
+/** One sign-in of the web view at a time; a page asked for meanwhile is where it opens. */
+function claimWeb(to?: string): Promise<void> {
+  if (to) claimTo = to;
+  claiming ??= doClaimWeb().finally(() => (claiming = null));
+  return claiming;
+}
+
+async function doClaimWeb() {
   const stored = loadSession(SERVER);
   if (!stored || state.phase !== "signed-in") return;
   const reply = await server.webSession(stored.token);
@@ -248,7 +309,9 @@ async function claimWeb() {
     if (reply.status === 401) await signOut("revoked");
     return;
   }
-  await ensureWeb().webContents.loadURL(`${SERVER}${reply.data.url}`);
+  const to = claimTo;
+  claimTo = undefined;
+  await ensureWeb().webContents.loadURL(`${SERVER}${reply.data.url}${to ? `&to=${encodeURIComponent(to)}` : ""}`);
   if (state.phase === "signed-in") setState({ ...state, webShown: true });
 }
 
@@ -410,6 +473,7 @@ function sendSyncStatus() {
 
 function setScreen(next: NativeScreen | null) {
   screen = next;
+  if (next === null) screenBusy = false;
   win?.webContents.send("screen", screen);
   layoutWeb();
 }
@@ -628,12 +692,28 @@ ipcMain.handle("update:get", () => updateState);
 ipcMain.on("update:install", () => autoUpdater.quitAndInstall());
 ipcMain.handle("app:version", () => app.getVersion());
 
-const SCREENS = new Set<NativeScreen>(["home", "attendance", "fees", "students", "admit", "marks"]);
-ipcMain.on("screen:set", (_event, next: unknown) => setScreen(SCREENS.has(next as NativeScreen) ? (next as NativeScreen) : null));
-ipcMain.on("web:back", () => {
-  // From one of this PC's screens, back is the web page it was opened from.
-  if (screen !== null && state.phase === "signed-in" && state.webShown) return setScreen(null);
-  web?.webContents.navigationHistory.goBack();
+const SCREENS = new Set<NativeScreen>(["sync", "attendance", "fees", "students", "admit", "marks", "unavailable"]);
+ipcMain.on("screen:set", (_event, next: unknown) => {
+  if (next === null) return openOnline(null);
+  if (SCREENS.has(next as NativeScreen)) setScreen(next as NativeScreen);
+});
+ipcMain.on("web:back", () => web?.webContents.navigationHistory.goBack());
+// This PC's sidebar: online, a page opens on the web app; offline (or the
+// sync page), it opens here.
+// The page may be chosen before the window has loaded (a start without the internet): it asks on load.
+ipcMain.handle("screen:get", () => screen);
+ipcMain.on("screen:go", (_event, next: unknown) => {
+  if (!SCREENS.has(next as NativeScreen) || state.phase !== "signed-in") return;
+  const target = next as NativeScreen;
+  const route = routeOf(target);
+  if (state.connection !== "offline" && route) return openOnline(route);
+  shownForOffline = state.connection === "offline";
+  setScreen(target);
+});
+ipcMain.on("screen:busy", (_event, busy: unknown) => {
+  screenBusy = busy === true;
+  // Saved while back online: carry on online now.
+  if (!screenBusy && state.phase === "signed-in" && state.connection === "online") continueOnline();
 });
 ipcMain.on("web:forward", () => web?.webContents.navigationHistory.goForward());
 ipcMain.on("web:reload", () => web?.webContents.reload());

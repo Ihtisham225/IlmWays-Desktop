@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AdmissionField, AdmitSetup, CoreKey, FormSection, SyncStatus } from "../../shared/types";
+import type { AdmissionField, AdmitSetup, CoreKey, FormSection } from "../../shared/types";
 import { cellName, fieldsForClass, inputName } from "../../shared/admission";
 import { isKey, type Locale, type T } from "../i18n";
-import { ChevronLeft } from "../icons";
 import { admissionLetterHtml } from "../letter";
-import { SyncLine } from "./SyncLine";
+import { useBusy } from "../Shell";
 
 /**
  * The admission form on the PC: the web's (src/app/(app)/students/new and
@@ -19,12 +18,14 @@ const SECTIONS: FormSection[] = ["program", "student", "family", "contact", "pre
 /** A photo is kept small, as the web keeps it (about 220 KB as a data URL). */
 const PHOTO_MAX_CHARS = 290_000;
 
-export function Admit({ sync, offline, locale, t, onAdmitted }: { sync: SyncStatus; offline: boolean; locale: Locale; t: T; onAdmitted: (studentId: string) => void }) {
+export function Admit({ locale, t, onAdmitted }: { locale: Locale; t: T; onAdmitted: (studentId: string) => void }) {
   const [setup, setSetup] = useState<AdmitSetup | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [error, setError] = useState<{ message: string; field?: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<{ studentId: string; name: string } | null>(null);
+  // Something typed and not yet admitted: coming back online waits for it.
+  useBusy(!done && Boolean(fields.firstName || fields.lastName || fields.fatherName));
   const formRef = useRef<HTMLFormElement>(null);
 
   const load = () =>
@@ -80,13 +81,8 @@ export function Admit({ sync, offline, locale, t, onAdmitted }: { sync: SyncStat
   const header = (
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="space-y-1">
-        <button type="button" onClick={() => window.ilmways.setScreen("students")} className="-ms-1 flex items-center gap-1 text-sm text-muted hover:text-ink">
-          <ChevronLeft className="size-4 rtl:rotate-180" />
-          {t("studentsTitle")}
-        </button>
         <h1 className="text-xl font-semibold">{t("admitTitle")}</h1>
       </div>
-      <SyncLine sync={sync} offline={offline} locale={locale} t={t} />
     </div>
   );
 

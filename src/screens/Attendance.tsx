@@ -2,8 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { AttendanceSetup, Register, SyncStatus } from "../../shared/types";
 import { registerBlock } from "../../shared/register";
 import { isKey, type Locale, type T } from "../i18n";
-import { ChevronLeft } from "../icons";
-import { SyncLine } from "./SyncLine";
+import { useBusy } from "../Shell";
 
 /**
  * The offline register: the web's attendance page (src/app/(app)/attendance
@@ -35,6 +34,7 @@ export function Attendance({ sync, offline, locale, t }: { sync: SyncStatus; off
   const [register, setRegister] = useState<Register | null>(null);
   const [selection, setSelection] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
+  useBusy(dirty);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,14 +118,9 @@ export function Attendance({ sync, offline, locale, t }: { sync: SyncStatus; off
     <div className="mx-auto w-full max-w-4xl space-y-5 px-6 py-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <button type="button" onClick={() => window.ilmways.setScreen("home")} className="-ms-1 flex items-center gap-1 text-sm text-muted hover:text-ink">
-            <ChevronLeft className="size-4 rtl:rotate-180" />
-            {t("offlineWork")}
-          </button>
           <h1 className="text-xl font-semibold">{t("attendanceTitle")}</h1>
           {setup.session ? <p className="text-sm text-muted">{t("session", { name: setup.session.name })}</p> : null}
         </div>
-        <SyncLine sync={sync} offline={offline} locale={locale} t={t} />
       </div>
 
       {!setup.session ? (

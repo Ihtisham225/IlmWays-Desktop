@@ -67,7 +67,21 @@ const hit = (r: StudentRow): StudentHit => ({
 /** By name, father's name or admission number, as the web's student search. */
 export function searchStudents(db: LocalDb, query: string): StudentHit[] {
   const q = query.trim().toLowerCase();
-  if (q.length === 0) return [];
+  // Nothing typed: everyone, as the web's student list shows them (this session's classes first).
+  if (q.length === 0) {
+    const rows = db.db
+      .prepare(
+        `${STUDENT}
+         left join enrollments ce on ce.student_id = s.id and ce.status = 'active'
+           and ce.session_id = (select id from academic_sessions where is_current = 1 limit 1)
+         left join classes cc on cc.id = ce.class_id
+         left join sections cs on cs.id = ce.section_id
+         order by s.status = 'active' desc, cc.level_order is null, cc.level_order, cs.name, ce.roll_no is null, ce.roll_no, s.first_name
+         limit 3000`,
+      )
+      .all() as StudentRow[];
+    return rows.map(hit);
+  }
   const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
   const rows = db.db
     .prepare(

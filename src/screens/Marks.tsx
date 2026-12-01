@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MarksCell, MarksGrid, MarksSetup, SyncStatus } from "../../shared/types";
-import { isKey, type Locale, type T } from "../i18n";
-import { ChevronLeft } from "../icons";
-import { SyncLine } from "./SyncLine";
+import { isKey, type T } from "../i18n";
+import { useBusy } from "../Shell";
 
 /**
  * Marks entry on the PC: the web's marks grid (src/app/(app)/exams/[examId]/marks
@@ -11,7 +10,7 @@ import { SyncLine } from "./SyncLine";
  */
 const LAST = "marks.last";
 
-export function Marks({ sync, offline, locale, t }: { sync: SyncStatus; offline: boolean; locale: Locale; t: T }) {
+export function Marks({ sync, offline, t }: { sync: SyncStatus; offline: boolean; t: T }) {
   const [setup, setSetup] = useState<MarksSetup | null>(null);
   const [choice, setChoice] = useState<{ examId: string | null; sectionId: string | null }>(() => {
     try {
@@ -23,6 +22,7 @@ export function Marks({ sync, offline, locale, t }: { sync: SyncStatus; offline:
   const [grid, setGrid] = useState<MarksGrid | null>(null);
   const [cells, setCells] = useState<Record<string, MarksCell>>({});
   const [dirty, setDirty] = useState(false);
+  useBusy(dirty);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string; cell?: string } | null>(null);
   const syncMark = `${sync.lastSynced}:${sync.waiting}:${sync.issues.length}:${sync.running}`;
@@ -92,13 +92,8 @@ export function Marks({ sync, offline, locale, t }: { sync: SyncStatus; offline:
     <div className="mx-auto w-full max-w-6xl space-y-5 px-6 py-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <button type="button" onClick={() => window.ilmways.setScreen("home")} className="-ms-1 flex items-center gap-1 text-sm text-muted hover:text-ink">
-            <ChevronLeft className="size-4 rtl:rotate-180" />
-            {t("offlineWork")}
-          </button>
           <h1 className="text-xl font-semibold">{t("marksTitle")}</h1>
         </div>
-        <SyncLine sync={sync} offline={offline} locale={locale} t={t} />
       </div>
 
       {setup.exams.length === 0 ? (

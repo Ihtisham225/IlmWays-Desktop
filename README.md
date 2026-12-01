@@ -25,12 +25,15 @@ The plan behind it is `docs/DESKTOP-PLAN.md` in the
   one-minute code and the view signs in with it, so the window has an
   ordinary web session.
 - **Every 30 seconds**, on focus and after sleep, the app checks the server.
-  Losing the internet changes only the small status in the title bar
-  ("Offline · waiting: 1"): the page stays as it is, as in UC Ultra.
-- **The web app's own pages for the offline work** (fee collection,
-  attendance, students, new admission, marks) open the app's own screens,
-  online or not, so losing the internet on them changes nothing. The bar's
-  back button returns to the web page they came from.
+- **One app, online or not, as UC Ultra.** Online, every page is the web
+  app's. When the internet drops, the page being looked at carries on: if it
+  is one that works offline (fee collection, attendance, students, new
+  admission, marks), the app's own version of it takes its place, in a frame
+  with a sidebar of those pages and a small "Offline — showing the copy on
+  this computer" line; any other page stays as it was loaded, and one opened
+  without the internet says it needs it. When the internet is back, the same
+  page carries on online (after any unsaved changes are saved). The sync
+  status, problems and backups are on the Sync page, from the bar's status.
 - **Signing out inside the web app signs the PC out.**
 - The platform (super) admin can sign in, online only.
 

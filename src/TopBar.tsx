@@ -36,7 +36,7 @@ export function TopBar({
   const offline = connection === "offline";
   const onWeb = signedIn && screen === null && state.webShown;
   // On one of this PC's own screens opened from the web app, back returns to it.
-  const canGoBack = onWeb ? webNav.canGoBack && !offline : signedIn && screen !== null && state.webShown;
+  const canGoBack = onWeb && webNav.canGoBack && !offline;
 
   return (
     <header
@@ -113,7 +113,7 @@ export function TopBar({
           <button
             type="button"
             title={t((state.session.clockSkewMinutes ?? 0) > 0 ? "clockAhead" : "clockBehind", { minutes: Math.abs(state.session.clockSkewMinutes ?? 0) })}
-            onClick={() => window.ilmways.setScreen("home")}
+            onClick={() => window.ilmways.go("sync")}
             className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-amber-700 hover:bg-bar-hover dark:text-amber-400"
           >
             <Alert className="size-3.5" />
@@ -164,7 +164,7 @@ function SyncIndicator({ sync, offline, t }: { sync: SyncStatus; offline: boolea
     <button
       type="button"
       role="status"
-      onClick={() => window.ilmways.setScreen("home")}
+      onClick={() => window.ilmways.go("sync")}
       className={`no-drag flex items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-bar-hover ${tone}`}
     >
       {icon}
