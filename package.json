@@ -1,7 +1,7 @@
 {
   "name": "ilmways-desktop",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "IlmWays for Windows and macOS — keeps a school working when the internet drops",
   "author": "IlmWays <support@ilmways.com>",
   "homepage": "https://www.ilmways.com",
@@ -30,14 +30,30 @@
       "dist-electron/**/*",
       "!node_modules/better-sqlite3-multiple-ciphers/{deps,src,binding.gyp}/**"
     ],
-    "asarUnpack": ["node_modules/better-sqlite3-multiple-ciphers/prebuilds/*.node"],
+    "asarUnpack": [
+      "node_modules/better-sqlite3-multiple-ciphers/prebuilds/*.node"
+    ],
     "mac": {
       "category": "public.app-category.education",
-      "files": ["!node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,linuxmusl,win32}-*.node"],
+      "files": [
+        "!node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,linuxmusl,win32}-*.node"
+      ],
       "icon": "build/icon.png",
       "target": [
-        { "target": "dmg", "arch": ["arm64", "x64"] },
-        { "target": "zip", "arch": ["arm64", "x64"] }
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "darkModeSupport": true,
       "hardenedRuntime": true,
@@ -47,12 +63,25 @@
     },
     "dmg": {
       "title": "IlmWays ${version}",
-      "window": { "width": 540, "height": 380 }
+      "window": {
+        "width": 540,
+        "height": 380
+      }
     },
     "win": {
       "icon": "build/icon.png",
-      "files": ["!node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,linuxmusl,darwin}-*.node", "!node_modules/better-sqlite3-multiple-ciphers/prebuilds/win32-arm64.node"],
-      "target": [{ "target": "nsis", "arch": ["x64"] }]
+      "files": [
+        "!node_modules/better-sqlite3-multiple-ciphers/prebuilds/{linux,linuxmusl,darwin}-*.node",
+        "!node_modules/better-sqlite3-multiple-ciphers/prebuilds/win32-arm64.node"
+      ],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
