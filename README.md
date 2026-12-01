@@ -25,14 +25,15 @@ The plan behind it is `docs/DESKTOP-PLAN.md` in the
   one-minute code and the view signs in with it, so the window has an
   ordinary web session.
 - **Every 30 seconds**, on focus and after sleep, the app checks the server.
-- **One app, online or not, as UC Ultra.** Online, every page is the web
-  app's. When the internet drops, the page being looked at carries on: if it
-  is one that works offline (fee collection, attendance, students, new
-  admission, marks), the app's own version of it takes its place, in a frame
-  with a sidebar of those pages and a small "Offline — showing the copy on
-  this computer" line; any other page stays as it was loaded, and one opened
-  without the internet says it needs it. When the internet is back, the same
-  page carries on online (after any unsaved changes are saved). The sync
+- **One app, online or not, as UC Ultra.** Every page is the website's own,
+  online and offline. When the internet drops, only the small status in the
+  bar changes. The pages that work offline (fee collection and receipts,
+  attendance, students, new admission, exams and marks) stay exactly as they
+  are and draw from this PC's copy: the website keeps them on the PC
+  (a service worker that runs only inside the app) and reads and saves
+  through `window.ilmwaysDesktop`, a bridge the app gives the IlmWays
+  website alone (`electron/preload.ts`, checked again in `electron/main.ts`).
+  Any other page opened without the internet says it needs it. The sync
   status, problems and backups are on the Sync page, from the bar's status.
 - **Signing out inside the web app signs the PC out.**
 - The platform (super) admin can sign in, online only.
@@ -57,7 +58,7 @@ The plan behind it is `docs/DESKTOP-PLAN.md` in the
   sent yet: those are kept until the same person signs in again.
 - **Fee collection** (from 0.3.0): find a student, see what is outstanding
   (worked out as the web does, never stored), collect, and print the
-  receipt on A4 or an 80 mm roll. The PC keeps receipt numbers reserved on
+  receipt (printed from the website's receipt page). The PC keeps receipt numbers reserved on
   the server, so a receipt printed offline carries its final number; with
   none left it prints as provisional. The server allocates each payment
   oldest-first when it arrives, so two PCs collecting offline never clash.
@@ -65,8 +66,8 @@ The plan behind it is `docs/DESKTOP-PLAN.md` in the
   form, with the PC's reserved admission numbers in the school's format;
   the server runs the web's own admission on the same fields and keeps the
   ids made on the PC, so a student admitted offline is on registers and the
-  fee screen at once. Search, the record, editing details, and the
-  admission letter.
+  fee screen at once. Offline: the students list and admitting;
+  a student's record and editing it need the internet.
 - **Marks entry** (from 0.4.0): the web's grid, written + viva where a
   paper is split. A save sends only the cells that changed, each with the
   version it had, so a mark changed elsewhere meanwhile comes back as a
@@ -87,15 +88,15 @@ electron/store.ts    the encrypted device token on disk
 electron/offline.ts  where the encrypted offline copy lives, and its key
 electron/localdb.ts  the offline copy: mirror, outbox, register queries (tested)
 electron/sync.ts     the sync engine: send, then download (tested)
-electron/preload.ts  the window's only bridge to the main process
+electron/preload.ts  the window's bridge, and the website's (window.ilmwaysDesktop)
+electron/website.ts  what the website's offline pages read, in their own shapes
 shared/              types and rules shared by both sides (with tests)
 electron/fees.ts     fee collection: ledger, collecting, receipt numbers, receipts (tested)
 electron/students.ts admissions and student records (tested)
 electron/marks.ts    marks entry (tested)
 electron/backup.ts   backup and restore of the PC's unsent work (tested)
 electron/reports.ts  crash and error reports (tested)
-src/                 the window's own screens: title bar, sign-in, offline work,
-                     attendance, fees and receipts, students and admissions
+src/                 the window's own screens: title bar, sign-in and Sync
 ```
 
 ## Develop

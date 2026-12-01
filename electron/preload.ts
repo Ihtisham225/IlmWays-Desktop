@@ -51,29 +51,67 @@ const api: DesktopApi = {
   restoreBackup: (passphrase) => ipcRenderer.invoke("backup:restore", passphrase),
   discardIssue: (opId) => ipcRenderer.invoke("sync:discard", opId),
 
-  attendanceSetup: () => ipcRenderer.invoke("attendance:setup"),
-  attendanceRegister: (sectionId, date) => ipcRenderer.invoke("attendance:register", sectionId, date),
-  saveRegister: (input) => ipcRenderer.invoke("attendance:save", input),
-
-  feeSetup: () => ipcRenderer.invoke("fees:setup"),
-  searchStudents: (query) => ipcRenderer.invoke("fees:search", query),
-  ledger: (studentId) => ipcRenderer.invoke("fees:ledger", studentId),
-  collect: (input) => ipcRenderer.invoke("fees:collect", input),
-  receipt: (key) => ipcRenderer.invoke("fees:receipt", key),
-  printHtml: (html, size) => ipcRenderer.invoke("print:html", html, size),
-
-  admitSetup: () => ipcRenderer.invoke("students:admitSetup"),
-  admit: (input) => ipcRenderer.invoke("students:admit", input),
-  studentProfile: (studentId) => ipcRenderer.invoke("students:profile", studentId),
-  editStudent: (studentId, details) => ipcRenderer.invoke("students:edit", studentId, details),
-  admissionLetter: (studentId) => ipcRenderer.invoke("students:letter", studentId),
-
-  marksSetup: () => ipcRenderer.invoke("marks:setup"),
-  marksGrid: (examId, sectionId) => ipcRenderer.invoke("marks:grid", examId, sectionId),
-  saveMarks: (examId, sectionId, cells) => ipcRenderer.invoke("marks:save", examId, sectionId, cells),
-
   platform: process.platform,
   locale: navigator.language,
 };
 
-contextBridge.exposeInMainWorld("ilmways", api);
+/*
+ * One preload for two kinds of page, kept strictly apart:
+ *
+ * - the app's own window (no --ilmways-origin argument) gets `ilmways`, the
+ *   window's API: signing in and out, screens, printing;
+ * - the web view showing the IlmWays website (started with that argument)
+ *   gets only `ilmwaysDesktop`, the narrow bridge to the offline copy
+ *   (src/lib/desktop-bridge.ts in the ilmways repo), and only while the
+ *   page is the website itself. It never gets the window's API.
+ */
+const webOrigin = process.argv.find((a) => a.startsWith("--ilmways-origin="))?.slice("--ilmways-origin=".length);
+
+if (!webOrigin) {
+  contextBridge.exposeInMainWorld("ilmways", api);
+} else if (location.origin === webOrigin) {
+  exposeWebBridge();
+}
+
+/**
+ * The website's bridge. The main process checks the sender of every call
+ * again; the device token never comes through here.
+ */
+function exposeWebBridge() {
+  let connection: "online" | "offline" = ipcRenderer.sendSync("web:connection") === "offline" ? "offline" : "online";
+  const listeners = new Set<(c: "online" | "offline") => void>();
+  ipcRenderer.on("web:connection", (_event, next: "online" | "offline") => {
+    connection = next === "offline" ? "offline" : "online";
+    for (const listener of listeners) listener(connection);
+  });
+
+  contextBridge.exposeInMainWorld("ilmwaysDesktop", {
+    version: String(ipcRenderer.sendSync("web:version") ?? ""),
+    connection: () => connection,
+    onConnection: (listener: (c: "online" | "offline") => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    offlinePaths: () => ipcRenderer.invoke("web:offlinePaths"),
+    students: {
+      list: () => ipcRenderer.invoke("web:students:list"),
+      admitSetup: () => ipcRenderer.invoke("web:students:admitSetup"),
+      admit: (fields: unknown) => ipcRenderer.invoke("web:students:admit", fields),
+    },
+    attendance: {
+      setup: () => ipcRenderer.invoke("web:attendance:setup"),
+      register: (sectionId: string, date: string) => ipcRenderer.invoke("web:attendance:register", sectionId, date),
+      save: (input: unknown) => ipcRenderer.invoke("web:attendance:save", input),
+    },
+    marks: {
+      setup: () => ipcRenderer.invoke("web:marks:setup"),
+      grid: (examId: string, sectionId: string) => ipcRenderer.invoke("web:marks:grid", examId, sectionId),
+      save: (examId: string, sectionId: string, cells: unknown) => ipcRenderer.invoke("web:marks:save", examId, sectionId, cells),
+    },
+    fees: {
+      page: (input: unknown) => ipcRenderer.invoke("web:fees:page", input),
+      collect: (input: unknown) => ipcRenderer.invoke("web:fees:collect", input),
+      receipt: (id: string) => ipcRenderer.invoke("web:fees:receipt", id),
+    },
+  });
+}

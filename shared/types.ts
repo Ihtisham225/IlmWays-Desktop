@@ -303,7 +303,7 @@ export type MarksGrid = {
 };
 
 /** The window's own screens over the web app. */
-export type NativeScreen = "sync" | "attendance" | "fees" | "students" | "admit" | "marks" | "unavailable";
+export type NativeScreen = "sync";
 
 export type DesktopApi = {
   getState(): Promise<AppState>;
@@ -346,27 +346,6 @@ export type DesktopApi = {
   restoreBackup(passphrase: string): Promise<{ ok: true; count: number } | { ok: false; message: string }>;
   discardIssue(opId: string): Promise<void>;
 
-  attendanceSetup(): Promise<AttendanceSetup>;
-  attendanceRegister(sectionId: string, date: string): Promise<Register>;
-  saveRegister(input: { sectionId: string; date: string; entries: { enrollmentId: string; statusId: string }[] }): Promise<SaveResult>;
-
-  feeSetup(): Promise<FeeSetup | null>;
-  searchStudents(query: string): Promise<StudentHit[]>;
-  ledger(studentId: string): Promise<Ledger | null>;
-  collect(input: CollectInput): Promise<CollectResult>;
-  receipt(key: string): Promise<ReceiptView | null>;
-  admitSetup(): Promise<AdmitSetup | null>;
-  admit(input: AdmitInput): Promise<AdmitResult>;
-  studentProfile(studentId: string): Promise<StudentProfile | null>;
-  editStudent(studentId: string, details: StudentDetails): Promise<SaveResult>;
-  admissionLetter(studentId: string): Promise<AdmissionLetterView | null>;
-
-  marksSetup(): Promise<MarksSetup | null>;
-  marksGrid(examId: string, sectionId: string): Promise<MarksGrid | null>;
-  saveMarks(examId: string, sectionId: string, cells: Record<string, MarksCell>): Promise<SaveResult>;
-
-  /** Print a page the window drew (a receipt), in a window of its own with no scripts. */
-  printHtml(html: string, size: ReceiptSize): Promise<SaveResult>;
   platform: NodeJS.Platform;
   locale: string;
 };
