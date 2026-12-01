@@ -42,6 +42,10 @@ const api: DesktopApi = {
   onSyncStatus: (listener) => listen<SyncStatus>("sync-status", listener),
   syncNow: () => ipcRenderer.invoke("sync:now"),
   retryIssue: (opId) => ipcRenderer.invoke("sync:retry", opId),
+  retryAllIssues: () => ipcRenderer.invoke("sync:retryAll"),
+  reportError: (message, stack) => ipcRenderer.send("report:error", { message, stack }),
+  makeBackup: (passphrase) => ipcRenderer.invoke("backup:make", passphrase),
+  restoreBackup: (passphrase) => ipcRenderer.invoke("backup:restore", passphrase),
   discardIssue: (opId) => ipcRenderer.invoke("sync:discard", opId),
 
   attendanceSetup: () => ipcRenderer.invoke("attendance:setup"),
@@ -60,6 +64,10 @@ const api: DesktopApi = {
   studentProfile: (studentId) => ipcRenderer.invoke("students:profile", studentId),
   editStudent: (studentId, details) => ipcRenderer.invoke("students:edit", studentId, details),
   admissionLetter: (studentId) => ipcRenderer.invoke("students:letter", studentId),
+
+  marksSetup: () => ipcRenderer.invoke("marks:setup"),
+  marksGrid: (examId, sectionId) => ipcRenderer.invoke("marks:grid", examId, sectionId),
+  saveMarks: (examId, sectionId, cells) => ipcRenderer.invoke("marks:save", examId, sectionId, cells),
 
   platform: process.platform,
   locale: navigator.language,

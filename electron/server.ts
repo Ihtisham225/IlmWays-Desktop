@@ -62,6 +62,10 @@ export function createServer(base: string) {
     reserveNumbers: (token: string, kind: "receipt" | "admission") =>
       call<{ block: { id: string; kind: string; prefix: string; first: number; last: number } | null }>("POST", "/api/desktop/v1/number-blocks", { token, body: { kind } }),
     school: (token: string) => call<{ school: SchoolInfo; admissionForm: AdmissionFormSettings | null }>("GET", "/api/desktop/v1/school", { token }),
+    report: (token: string, report: { kind: "crash" | "error"; message: string; detail: string | null }) =>
+      call<{ kept: boolean }>("POST", "/api/desktop/v1/reports", { token, body: { kind: report.kind, message: report.message, detail: report.detail } }),
+    status: (token: string, status: { pendingChanges: number; lastSyncedAt: string | null; appVersion: string }) =>
+      call<{ recorded: boolean }>("POST", "/api/desktop/v1/status", { token, body: status }),
     pull: ((token, body) => call("POST", "/api/desktop/v1/sync/pull", { token, body, timeout: SYNC_TIMEOUT_MS })) as SyncServer["pull"],
     push: ((token, ops) => call("POST", "/api/desktop/v1/sync/push", { token, body: { ops }, timeout: SYNC_TIMEOUT_MS })) as SyncServer["push"],
   };

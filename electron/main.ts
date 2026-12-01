@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, powerMonitor, session as electronSession, shell, WebContentsView } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeTheme, powerMonitor, session as electronSession, shell, WebContentsView } from "electron";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import electronUpdater from "electron-updater";
@@ -12,11 +13,14 @@ import {
   type SaveResult,
   type SessionInfo,
   type StudentDetails,
+  type MarksCell,
   type SignedOutNotice,
   type UpdateState,
   type WebNav,
 } from "../shared/types";
-import { contactExpired, linkTarget, serverUrl, signInPageMeaning } from "../shared/rules";
+import { clockSkewMinutes, contactExpired, linkTarget, serverUrl, signInPageMeaning } from "../shared/rules";
+import { createReports } from "./reports";
+import { makeBackup, restoreBackup } from "./backup";
 import { isDay, localDay, registerBlock } from "../shared/register";
 import { clearSession, loadSession, saveSession } from "./store";
 import { createServer } from "./server";
@@ -24,6 +28,7 @@ import { closeOffline, currentOffline, offlineFor } from "./offline";
 import { createSync } from "./sync";
 import { addReceiptBlock, collect, feeSetup, ledger, receipt, receiptsLeft, saveSchool, searchStudents } from "./fees";
 import { RECEIPT_TOP_UP } from "../shared/fees";
+import { marksGrid, marksSetup, saveMarks } from "./marks";
 import { addAdmissionBlock, admissionLetter, admissionNosLeft, admit, admitSetup, editStudent, profile, saveAdmissionForm } from "./students";
 
 const { autoUpdater } = electronUpdater;
@@ -45,6 +50,26 @@ if (!app.isPackaged) {
 if (!app.isPackaged && process.env.ILMWAYS_DEBUG_PORT) {
   app.commandLine.appendSwitch("remote-debugging-port", process.env.ILMWAYS_DEBUG_PORT);
 }
+
+/* ------------------------------------------------------------------ */
+/* Crash and error reports (Phase 7)                                   */
+/* ------------------------------------------------------------------ */
+
+const reports = createReports(app.getPath("userData"));
+// Native crash dumps stay on the PC (no upload); the next launch reports that the run ended.
+crashReporter.start({ uploadToServer: false });
+process.on("uncaughtException", (error) => {
+  console.error("[main]", error);
+  reports.add("error", error);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("[main] unhandled rejection", reason);
+  reports.add("error", reason instanceof Error ? reason : new Error(String(reason)));
+});
+app.on("render-process-gone", (_event, _contents, details) => reports.add("crash", new Error(`A window stopped: ${details.reason} (exit ${details.exitCode})`)));
+app.on("child-process-gone", (_event, details) => {
+  if (details.reason !== "clean-exit") reports.add("crash", new Error(`The ${details.type} process stopped: ${details.reason}`));
+});
 
 const SERVER = serverUrl(process.env);
 const server = createServer(SERVER);
@@ -71,7 +96,10 @@ function setState(next: AppState) {
   win?.webContents.send("state", state);
   layoutWeb();
   // Back online with the web app open: pages that failed while offline load again.
-  if (wasOffline && state.phase === "signed-in" && state.connection === "online" && state.webShown) {
+  // Back online: a page that failed to load while offline loads again. A page
+  // that was showing all along is left alone, so nothing typed into it is lost.
+  if (wasOffline && state.phase === "signed-in" && state.connection === "online" && state.webShown && webFailed) {
+    webFailed = false;
     web?.webContents.reload();
   }
 }
@@ -88,7 +116,8 @@ function setConnection(connection: Connection) {
 
 function layoutWeb() {
   if (!win || !web) return;
-  const show = state.phase === "signed-in" && state.webShown && state.connection !== "offline" && screen === null;
+  // The connection doesn't decide what shows (as in UC Ultra): losing it changes only the bar's status.
+  const show = state.phase === "signed-in" && state.webShown && screen === null;
   web.setVisible(show);
   const [width, height] = win.getContentSize();
   web.setBounds({ x: 0, y: BAR_HEIGHT, width, height: Math.max(0, height - BAR_HEIGHT) });
@@ -121,7 +150,9 @@ function ensureWeb(): WebContentsView {
     if (where === "browser") void shell.openExternal(url);
   });
   contents.on("did-navigate", (_event, url) => {
+    webFailed = false;
     sendWebNav();
+    if (openNativeFor(url)) return;
     void onWebNavigated(url);
   });
   contents.on("page-title-updated", sendWebNav);
@@ -130,17 +161,60 @@ function ensureWeb(): WebContentsView {
   contents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
     if (!isMainFrame) return;
     sendWebNav();
+    if (openNativeFor(url)) return;
     void onWebNavigated(url);
   });
   contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
     // -3 is an aborted load (a redirect, a new navigation): not a network problem.
-    if (isMainFrame && code !== -3) void check();
+    if (!isMainFrame || code === -3) return;
+    webFailed = true;
+    void check().then(() => {
+      // A page that needs the internet, opened without it: show what still works here instead of an error.
+      if (state.phase === "signed-in" && state.connection === "offline" && screen === null) setScreen("home");
+    });
   });
   layoutWeb();
   return web;
 }
 
 let claimRetried = false;
+/** The web view's last page failed to load (offline): it is loaded again when the internet is back. */
+let webFailed = false;
+
+/**
+ * The web app's pages for the work that goes on offline open this PC's own
+ * screens instead, online or not, so losing the internet on them changes
+ * nothing but the bar's status. The web view steps back to the page it
+ * came from; the bar's back button returns to it.
+ */
+const NATIVE_PAGES: { path: RegExp; screen: NativeScreen; needs: string[] }[] = [
+  { path: /^\/fees\/collect$/, screen: "fees", needs: ["fee.collect", "fee.view"] },
+  { path: /^\/attendance$/, screen: "attendance", needs: ["attendance.mark", "attendance.view"] },
+  { path: /^\/students\/new$/, screen: "admit", needs: ["student.create"] },
+  { path: /^\/students$/, screen: "students", needs: ["student.view"] },
+  { path: /^\/exams\/[0-9a-f-]{36}\/marks$/, screen: "marks", needs: ["marks.enter", "marks.view"] },
+];
+
+function openNativeFor(url: string): boolean {
+  const session = signedInSession();
+  if (!session || !web) return false;
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  if (target.origin !== new URL(SERVER).origin) return false;
+  const path = target.pathname.replace(/\/$/, "");
+  const page = NATIVE_PAGES.find((p) => p.path.test(path));
+  const status = sync.status();
+  if (!page || !status.available || !status.firstSyncDone || !page.needs.some((p) => session.permissions.includes(p))) return false;
+  setScreen(page.screen);
+  const history = web.webContents.navigationHistory;
+  if (history.canGoBack()) history.goBack();
+  else void web.webContents.loadURL(`${SERVER}/dashboard`);
+  return true;
+}
 
 async function onWebNavigated(url: string) {
   const meaning = signInPageMeaning(url, SERVER);
@@ -190,6 +264,7 @@ async function login(identifier: string, password: string): Promise<LoginResult>
   const token = reply.data.token;
   const described = await server.session(token);
   if (described.kind !== "ok") return { ok: false, message: "Signed in, but the school's details didn't load. Please try again." };
+  described.data.clockSkewMinutes = described.data.serverTime ? clockSkewMinutes(described.data.serverTime) : 0;
 
   const lastContact = new Date().toISOString();
   saveSession({ server: SERVER, token, session: described.data, lastContact });
@@ -247,6 +322,7 @@ async function doCheck() {
   const reply = await server.session(stored.token);
   if (reply.kind === "ok") {
     const lastContact = new Date().toISOString();
+    reply.data.clockSkewMinutes = reply.data.serverTime ? clockSkewMinutes(reply.data.serverTime) : 0;
     saveSession({ ...stored, session: reply.data, lastContact });
     const webShown = state.phase === "signed-in" ? state.webShown : false;
     setState({ phase: "signed-in", connection: "online", session: reply.data, lastContact, webShown });
@@ -297,6 +373,14 @@ const sync = createSync({
     const session = signedInSession();
     if (!session) return;
     const fees = feePermissionsOf(session);
+    // What went wrong here since last time, and this PC's own account of its work (Phase 7).
+    for (const report of reports.pending().slice(0, 10)) {
+      const reply = await server.report(token, report);
+      if (reply.kind !== "ok") break;
+      reports.sent(1);
+    }
+    void server.status(token, { pendingChanges: db.outboxCount(), lastSyncedAt: db.getMeta("lastSynced"), appVersion: app.getVersion() });
+
     const people = studentPermissionsOf(session);
     if ((fees.canView || people.canView) && Date.now() - Number(db.getMeta("schoolFetched") ?? 0) > 60 * 60_000) {
       const reply = await server.school(token);
@@ -544,9 +628,13 @@ ipcMain.handle("update:get", () => updateState);
 ipcMain.on("update:install", () => autoUpdater.quitAndInstall());
 ipcMain.handle("app:version", () => app.getVersion());
 
-const SCREENS = new Set<NativeScreen>(["home", "attendance", "fees", "students", "admit"]);
+const SCREENS = new Set<NativeScreen>(["home", "attendance", "fees", "students", "admit", "marks"]);
 ipcMain.on("screen:set", (_event, next: unknown) => setScreen(SCREENS.has(next as NativeScreen) ? (next as NativeScreen) : null));
-ipcMain.on("web:back", () => web?.webContents.navigationHistory.goBack());
+ipcMain.on("web:back", () => {
+  // From one of this PC's screens, back is the web page it was opened from.
+  if (screen !== null && state.phase === "signed-in" && state.webShown) return setScreen(null);
+  web?.webContents.navigationHistory.goBack();
+});
 ipcMain.on("web:forward", () => web?.webContents.navigationHistory.goForward());
 ipcMain.on("web:reload", () => web?.webContents.reload());
 ipcMain.on("menu:account", (_event, at: unknown, labels: unknown) => {
@@ -628,6 +716,62 @@ ipcMain.handle("students:letter", (_event, studentId: unknown) => {
   const db = offlineDb();
   return db && typeof studentId === "string" ? admissionLetter(db, studentId) : null;
 });
+ipcMain.handle("marks:setup", () => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !session.permissions.some((p) => p === "marks.view" || p === "marks.enter")) return null;
+  return marksSetup(db, session.permissions.includes("marks.enter"));
+});
+ipcMain.handle("marks:grid", (_event, examId: unknown, sectionId: unknown) => {
+  const db = offlineDb();
+  return db && typeof examId === "string" && typeof sectionId === "string" ? marksGrid(db, examId, sectionId) : null;
+});
+ipcMain.handle("marks:save", (_event, examId: unknown, sectionId: unknown, cells: unknown) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !session.permissions.includes("marks.enter") || typeof examId !== "string" || typeof sectionId !== "string" || !cells || typeof cells !== "object") {
+    return { ok: false, message: "unavailable" };
+  }
+  return saved(saveMarks(db, examId, sectionId, cells as Record<string, MarksCell>));
+});
+ipcMain.on("report:error", (_event, report: unknown) => {
+  const r = (report ?? {}) as { message?: unknown; stack?: unknown };
+  if (typeof r.message !== "string") return;
+  const error = new Error(r.message.slice(0, 2000));
+  error.stack = typeof r.stack === "string" ? r.stack.slice(0, 20_000) : error.stack;
+  reports.add("error", error);
+});
+ipcMain.handle("sync:retryAll", () => {
+  const db = offlineDb();
+  if (db) for (const issue of db.issues()) db.retryOp(issue.opId);
+  sendSyncStatus();
+  return sync.run();
+});
+ipcMain.handle("backup:make", async (_event, passphrase: unknown) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session?.school || !db || !win || typeof passphrase !== "string") return { ok: false, message: "unavailable" };
+  const backup = makeBackup(db, { schoolId: session.school.id, userId: session.user.id }, passphrase);
+  if (!backup.ok) return { ok: false, message: backup.error };
+  const day = new Date().toISOString().slice(0, 10);
+  const choice = await dialog.showSaveDialog(win, { defaultPath: `IlmWays backup ${day}.ilmways-backup`, filters: [{ name: "IlmWays backup", extensions: ["ilmways-backup"] }] });
+  if (choice.canceled || !choice.filePath) return { ok: false, message: "cancelled" };
+  fs.writeFileSync(choice.filePath, backup.file, { mode: 0o600 });
+  return { ok: true, count: backup.changes };
+});
+ipcMain.handle("backup:restore", async (_event, passphrase: unknown) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session?.school || !db || !win || typeof passphrase !== "string") return { ok: false, message: "unavailable" };
+  const choice = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "IlmWays backup", extensions: ["ilmways-backup"] }] });
+  if (choice.canceled || !choice.filePaths[0]) return { ok: false, message: "cancelled" };
+  const file = fs.readFileSync(choice.filePaths[0]);
+  const restored = restoreBackup(db, { schoolId: session.school.id }, file, passphrase);
+  if (!restored.ok) return { ok: false, message: restored.error };
+  // Send the restored changes at once, if online.
+  saved({ ok: true });
+  return { ok: true, count: restored.restored };
+});
 ipcMain.handle("print:html", (_event, html: unknown, size: unknown) => printHtml(html, size === "thermal" ? "thermal" : "a4"));
 
 if (!app.requestSingleInstanceLock()) {
@@ -639,8 +783,11 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("window-all-closed", () => app.quit());
+  // A clean quit: the next launch won't take this run for a crash.
+  app.on("will-quit", () => reports.endRun());
 
   void app.whenReady().then(async () => {
+    reports.startRun(app.getVersion());
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([
         ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : [{ label: "File", submenu: [{ role: "quit" as const }] }]),

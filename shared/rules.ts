@@ -59,3 +59,16 @@ export function serverUrl(env: Record<string, string | undefined>): string {
   const url = new URL(raw);
   return url.origin;
 }
+
+/**
+ * How far this PC's clock is from the server's, in whole minutes (positive:
+ * the PC is ahead). The PC's own date decides the day a register is marked
+ * on and a receipt is dated, so a clock far out is worth saying (Phase 7).
+ */
+export function clockSkewMinutes(serverTime: string, now = Date.now()): number {
+  const at = Date.parse(serverTime);
+  return Number.isNaN(at) ? 0 : Math.round((now - at) / 60_000);
+}
+
+/** Beyond this, the PC says its clock is wrong. */
+export const CLOCK_SKEW_WARN_MINUTES = 10;

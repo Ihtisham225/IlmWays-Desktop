@@ -10,6 +10,13 @@ export type SessionInfo = {
   onlineOnly: boolean;
   permissions: string[];
   syncTables: string[];
+  /** The server's clock when it answered (Phase 7). */
+  serverTime?: string;
+  /**
+   * How far this PC's clock was from the server's then, in minutes
+   * (positive: the PC is ahead). Worked out by the main process on arrival.
+   */
+  clockSkewMinutes?: number;
 };
 
 export type Connection = "checking" | "online" | "offline";
@@ -263,8 +270,40 @@ export type AdmissionLetterView = {
   documents: { label: string; received: boolean }[];
 };
 
+/* ------------------------------------------------------------------ */
+/* Marks entry (Phase 6)                                               */
+/* ------------------------------------------------------------------ */
+
+export type MarksSetup = {
+  exams: { id: string; name: string; locked: boolean }[];
+  sections: { id: string; label: string }[];
+  canEnter: boolean;
+};
+
+export type MarksPaper = {
+  id: string;
+  subject: string;
+  maxMarks: number;
+  /** A paper marked as written + viva: each part's maximum. */
+  split: { written: number; viva: number } | null;
+};
+
+export type MarksCell = { mark: string; viva: string; absent: boolean; legacy: boolean };
+
+export type MarksGrid = {
+  examId: string;
+  sectionId: string;
+  locked: boolean;
+  papers: MarksPaper[];
+  students: { enrollmentId: string; name: string; admissionNo: string; rollNo: number | null }[];
+  /** By `<enrollmentId>__<paperId>`: what the server has, with this PC's waiting changes laid over. */
+  cells: Record<string, MarksCell>;
+  waiting: boolean;
+  issue: string | null;
+};
+
 /** The window's own screens over the web app. */
-export type NativeScreen = "home" | "attendance" | "fees" | "students" | "admit";
+export type NativeScreen = "home" | "attendance" | "fees" | "students" | "admit" | "marks";
 
 export type DesktopApi = {
   getState(): Promise<AppState>;
@@ -292,6 +331,14 @@ export type DesktopApi = {
   onSyncStatus(listener: (status: SyncStatus) => void): () => void;
   syncNow(): Promise<void>;
   retryIssue(opId: string): Promise<void>;
+  /** An error in the window, for the PC's crash reports (Phase 7). */
+  reportError(message: string, stack?: string): void;
+  /** Every change the server refused, sent again. */
+  retryAllIssues(): Promise<void>;
+  /** Save this PC's unsent work to a file, encrypted with the passphrase; `count` changes. */
+  makeBackup(passphrase: string): Promise<{ ok: true; count: number } | { ok: false; message: string }>;
+  /** Put a backup's unsent work back on this PC; `count` changes restored. */
+  restoreBackup(passphrase: string): Promise<{ ok: true; count: number } | { ok: false; message: string }>;
   discardIssue(opId: string): Promise<void>;
 
   attendanceSetup(): Promise<AttendanceSetup>;
@@ -308,6 +355,10 @@ export type DesktopApi = {
   studentProfile(studentId: string): Promise<StudentProfile | null>;
   editStudent(studentId: string, details: StudentDetails): Promise<SaveResult>;
   admissionLetter(studentId: string): Promise<AdmissionLetterView | null>;
+
+  marksSetup(): Promise<MarksSetup | null>;
+  marksGrid(examId: string, sectionId: string): Promise<MarksGrid | null>;
+  saveMarks(examId: string, sectionId: string, cells: Record<string, MarksCell>): Promise<SaveResult>;
 
   /** Print a page the window drew (a receipt), in a window of its own with no scripts. */
   printHtml(html: string, size: ReceiptSize): Promise<SaveResult>;

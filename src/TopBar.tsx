@@ -1,15 +1,16 @@
 import type { AppState, NativeScreen, SyncStatus, UpdateState, WebNav } from "../shared/types";
 import { BAR_HEIGHT } from "../shared/types";
+import { CLOCK_SKEW_WARN_MINUTES } from "../shared/rules";
 import type { T } from "./i18n";
-import { Alert, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, CloudCheck, CloudOff, Globe, Reload, Spinner } from "./icons";
+import { Alert, ChevronDown, ChevronLeft, ChevronRight, CloudCheck, CloudOff, Reload, Spinner } from "./icons";
 import mark from "./lib/mark.svg";
 
 /**
  * The window's title bar, in the manner of Claude's and UC Ultra's: a quiet
  * strip holding the window buttons, the web app's back / forward / reload,
- * a switch between IlmWays online and the offline work, the school with
- * the account menu, and on the right whether everything has reached the
- * server. Its empty parts drag the window; double-clicking zooms it.
+ * the school with the account menu, and on the right whether everything has
+ * reached the server. Losing the internet changes only that small status:
+ * the page stays as it is, as in UC Ultra. Its empty parts drag the window; double-clicking zooms it.
  */
 export function TopBar({
   state,
@@ -33,7 +34,9 @@ export function TopBar({
   const signedIn = state.phase === "signed-in";
   const connection = state.phase === "starting" ? "checking" : state.connection;
   const offline = connection === "offline";
-  const onWeb = signedIn && screen === null && !offline;
+  const onWeb = signedIn && screen === null && state.webShown;
+  // On one of this PC's own screens opened from the web app, back returns to it.
+  const canGoBack = onWeb ? webNav.canGoBack && !offline : signedIn && screen !== null && state.webShown;
 
   return (
     <header
@@ -48,26 +51,15 @@ export function TopBar({
     >
       {signedIn ? (
         <>
-          <BarButton label={t("back")} disabled={!onWeb || !webNav.canGoBack} onClick={() => window.ilmways.webBack()}>
+          <BarButton label={t("back")} disabled={!canGoBack} onClick={() => window.ilmways.webBack()}>
             <ChevronLeft />
           </BarButton>
-          <BarButton label={t("forward")} disabled={!onWeb || !webNav.canGoForward} onClick={() => window.ilmways.webForward()}>
+          <BarButton label={t("forward")} disabled={!onWeb || offline || !webNav.canGoForward} onClick={() => window.ilmways.webForward()}>
             <ChevronRight />
           </BarButton>
-          <BarButton label={t("reload")} disabled={!onWeb} onClick={() => window.ilmways.webReload()}>
+          <BarButton label={t("reload")} disabled={!onWeb || offline} onClick={() => window.ilmways.webReload()}>
             <Reload className="size-3.5" />
           </BarButton>
-
-          {sync.available ? (
-            <div className="no-drag ms-2 flex rounded-lg bg-bar-hover p-0.5" role="tablist">
-              <Segment label={t("onlineApp")} active={screen === null && !offline} disabled={offline} onClick={() => window.ilmways.setScreen(null)}>
-                <Globe className="size-3.5" />
-              </Segment>
-              <Segment label={t("offlineWork")} active={screen !== null || offline} onClick={() => window.ilmways.setScreen("home")}>
-                <ClipboardCheck className="size-3.5" />
-              </Segment>
-            </div>
-          ) : null}
 
           <span className="mx-2 h-4 w-px bg-bar-line" aria-hidden />
 
@@ -117,6 +109,17 @@ export function TopBar({
           <span className="text-xs text-muted">{t("updating", { percent: update.percent })}</span>
         ) : null}
 
+        {signedIn && Math.abs(state.session.clockSkewMinutes ?? 0) >= CLOCK_SKEW_WARN_MINUTES ? (
+          <button
+            type="button"
+            title={t((state.session.clockSkewMinutes ?? 0) > 0 ? "clockAhead" : "clockBehind", { minutes: Math.abs(state.session.clockSkewMinutes ?? 0) })}
+            onClick={() => window.ilmways.setScreen("home")}
+            className="no-drag flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-amber-700 hover:bg-bar-hover dark:text-amber-400"
+          >
+            <Alert className="size-3.5" />
+            {t("clockWrong")}
+          </button>
+        ) : null}
         {signedIn && sync.available ? (
           <SyncIndicator sync={sync} offline={offline} t={t} />
         ) : (
@@ -139,25 +142,6 @@ function BarButton({ label, disabled, onClick, children }: { label: string; disa
       disabled={disabled}
       onClick={onClick}
       className="no-drag inline-flex size-7 items-center justify-center rounded-md text-muted transition hover:bg-bar-hover hover:text-ink disabled:pointer-events-none disabled:opacity-35"
-    >
-      {children}
-    </button>
-  );
-}
-
-function Segment({ label, active, disabled, onClick, children }: { label: string; active: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`inline-flex h-6 w-8 items-center justify-center rounded-md transition disabled:opacity-35 ${
-        active ? "bg-bar-active text-ink shadow-sm" : "text-muted hover:text-ink"
-      }`}
     >
       {children}
     </button>
