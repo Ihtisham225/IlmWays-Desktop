@@ -2,8 +2,8 @@
 
 The IlmWays school app for Windows and macOS. It shows the full IlmWays web
 app in its own window, and keeps the work that can't wait working when the
-internet drops, syncing when it comes back. Attendance (v0.2.0), fee
-collection and admissions (v0.3.0) work offline; marks entry follows.
+internet drops, syncing when it comes back: attendance, fee collection with
+receipts, admissions and student records, and marks entry.
 
 **Download:** the latest installers are on the
 [Releases page](https://github.com/Ihtisham225/IlmWays-Desktop/releases/latest).
@@ -25,8 +25,12 @@ The plan behind it is `docs/DESKTOP-PLAN.md` in the
   one-minute code and the view signs in with it, so the window has an
   ordinary web session.
 - **Every 30 seconds**, on focus and after sleep, the app checks the server.
-  Offline, the web view is hidden and an offline page shows; it comes back by
-  itself when the internet does.
+  Losing the internet changes only the small status in the title bar
+  ("Offline · waiting: 1"): the page stays as it is, as in UC Ultra.
+- **The web app's own pages for the offline work** (fee collection,
+  attendance, students, new admission, marks) open the app's own screens,
+  online or not, so losing the internet on them changes nothing. The bar's
+  back button returns to the web page they came from.
 - **Signing out inside the web app signs the PC out.**
 - The platform (super) admin can sign in, online only.
 
@@ -60,6 +64,14 @@ The plan behind it is `docs/DESKTOP-PLAN.md` in the
   ids made on the PC, so a student admitted offline is on registers and the
   fee screen at once. Search, the record, editing details, and the
   admission letter.
+- **Marks entry** (from 0.4.0): the web's grid, written + viva where a
+  paper is split. A save sends only the cells that changed, each with the
+  version it had, so a mark changed elsewhere meanwhile comes back as a
+  conflict instead of being overwritten; trying again keeps this PC's marks.
+- **Looking after itself** (from 0.4.0): crashes and errors are reported
+  (a message and a stack, never school data); each PC tells the server how
+  much unsent work it holds; a clock 10+ minutes out is pointed out; and the
+  PC's unsent work can be backed up to a file encrypted with a passphrase.
 - **The register** is the web's daily register. Today's can be marked by
   anyone who marks attendance; an earlier day needs the edit permission. A
   register marked offline counts as marked on its own day when it arrives;
@@ -76,6 +88,9 @@ electron/preload.ts  the window's only bridge to the main process
 shared/              types and rules shared by both sides (with tests)
 electron/fees.ts     fee collection: ledger, collecting, receipt numbers, receipts (tested)
 electron/students.ts admissions and student records (tested)
+electron/marks.ts    marks entry (tested)
+electron/backup.ts   backup and restore of the PC's unsent work (tested)
+electron/reports.ts  crash and error reports (tested)
 src/                 the window's own screens: title bar, sign-in, offline work,
                      attendance, fees and receipts, students and admissions
 ```
