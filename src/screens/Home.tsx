@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { SyncStatus } from "../../shared/types";
 import { formatTime, type Locale, type T } from "../i18n";
-import { Alert, Arrow, ClipboardCheck, CloudOff, Receipt, Spinner, UserPlus, Users } from "../icons";
+import { Alert, Arrow, ClipboardCheck, CloudOff, Pencil, Receipt, Spinner, UserPlus, Users } from "../icons";
 import { SyncLine } from "./SyncLine";
 
 /**
@@ -9,7 +9,8 @@ import { SyncLine } from "./SyncLine";
  * Shown when the internet drops, and from the bar at any time. Phase 3 has
  * attendance; fees, registration and marks join it in later phases.
  */
-const ISSUE_LABEL: Record<string, "feeIssue" | "attendanceIssue" | "studentIssue" | "studentEditIssue"> = {
+const ISSUE_LABEL: Record<string, "feeIssue" | "attendanceIssue" | "studentIssue" | "studentEditIssue" | "marksIssue"> = {
+  "marks.save": "marksIssue",
   "payment.record": "feeIssue",
   "attendance.mark": "attendanceIssue",
   "student.admit": "studentIssue",
@@ -24,6 +25,7 @@ export function Home({
   canFees,
   canStudents,
   canAdmit,
+  canMarks,
   webShown,
   locale,
   t,
@@ -35,6 +37,7 @@ export function Home({
   canFees: boolean;
   canStudents: boolean;
   canAdmit: boolean;
+  canMarks: boolean;
   /** The web app is loaded behind this screen, to go back to. */
   webShown: boolean;
   locale: Locale;
@@ -57,7 +60,7 @@ export function Home({
         {offline ? <p className="text-xs text-muted">{t("lastContact", { time: formatTime(lastContact, locale) })}</p> : null}
       </header>
 
-      {canAttendance || canFees || canStudents || canAdmit ? (
+      {canAttendance || canFees || canStudents || canAdmit || canMarks ? (
         <div className="grid gap-3 sm:grid-cols-2">
           {canFees ? (
             <WorkCard icon={<Receipt className="size-5" />} title={t("feesCard")} body={t("feesCardBody")} disabled={!sync.firstSyncDone} onOpen={() => window.ilmways.setScreen("fees")} />
@@ -67,6 +70,9 @@ export function Home({
           ) : null}
           {canAdmit ? (
             <WorkCard icon={<UserPlus className="size-5" />} title={t("admitCard")} body={t("admitCardBody")} disabled={!sync.firstSyncDone} onOpen={() => window.ilmways.setScreen("admit")} />
+          ) : null}
+          {canMarks ? (
+            <WorkCard icon={<Pencil className="size-5" />} title={t("marksCard")} body={t("marksCardBody")} disabled={!sync.firstSyncDone} onOpen={() => window.ilmways.setScreen("marks")} />
           ) : null}
           {canStudents ? (
             <WorkCard icon={<Users className="size-5" />} title={t("studentsCard")} body={t("studentsCardBody")} disabled={!sync.firstSyncDone} onOpen={() => window.ilmways.setScreen("students")} />

@@ -61,6 +61,10 @@ const api: DesktopApi = {
   editStudent: (studentId, details) => ipcRenderer.invoke("students:edit", studentId, details),
   admissionLetter: (studentId) => ipcRenderer.invoke("students:letter", studentId),
 
+  marksSetup: () => ipcRenderer.invoke("marks:setup"),
+  marksGrid: (examId, sectionId) => ipcRenderer.invoke("marks:grid", examId, sectionId),
+  saveMarks: (examId, sectionId, cells) => ipcRenderer.invoke("marks:save", examId, sectionId, cells),
+
   platform: process.platform,
   locale: navigator.language,
 };

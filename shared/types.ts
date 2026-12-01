@@ -263,6 +263,38 @@ export type AdmissionLetterView = {
   documents: { label: string; received: boolean }[];
 };
 
+/* ------------------------------------------------------------------ */
+/* Marks entry (Phase 6)                                               */
+/* ------------------------------------------------------------------ */
+
+export type MarksSetup = {
+  exams: { id: string; name: string; locked: boolean }[];
+  sections: { id: string; label: string }[];
+  canEnter: boolean;
+};
+
+export type MarksPaper = {
+  id: string;
+  subject: string;
+  maxMarks: number;
+  /** A paper marked as written + viva: each part's maximum. */
+  split: { written: number; viva: number } | null;
+};
+
+export type MarksCell = { mark: string; viva: string; absent: boolean; legacy: boolean };
+
+export type MarksGrid = {
+  examId: string;
+  sectionId: string;
+  locked: boolean;
+  papers: MarksPaper[];
+  students: { enrollmentId: string; name: string; admissionNo: string; rollNo: number | null }[];
+  /** By `<enrollmentId>__<paperId>`: what the server has, with this PC's waiting changes laid over. */
+  cells: Record<string, MarksCell>;
+  waiting: boolean;
+  issue: string | null;
+};
+
 /** The window's own screens over the web app. */
 export type NativeScreen = "home" | "attendance" | "fees" | "students" | "admit" | "marks";
 
@@ -308,6 +340,10 @@ export type DesktopApi = {
   studentProfile(studentId: string): Promise<StudentProfile | null>;
   editStudent(studentId: string, details: StudentDetails): Promise<SaveResult>;
   admissionLetter(studentId: string): Promise<AdmissionLetterView | null>;
+
+  marksSetup(): Promise<MarksSetup | null>;
+  marksGrid(examId: string, sectionId: string): Promise<MarksGrid | null>;
+  saveMarks(examId: string, sectionId: string, cells: Record<string, MarksCell>): Promise<SaveResult>;
 
   /** Print a page the window drew (a receipt), in a window of its own with no scripts. */
   printHtml(html: string, size: ReceiptSize): Promise<SaveResult>;

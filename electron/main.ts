@@ -12,6 +12,7 @@ import {
   type SaveResult,
   type SessionInfo,
   type StudentDetails,
+  type MarksCell,
   type SignedOutNotice,
   type UpdateState,
   type WebNav,
@@ -24,6 +25,7 @@ import { closeOffline, currentOffline, offlineFor } from "./offline";
 import { createSync } from "./sync";
 import { addReceiptBlock, collect, feeSetup, ledger, receipt, receiptsLeft, saveSchool, searchStudents } from "./fees";
 import { RECEIPT_TOP_UP } from "../shared/fees";
+import { marksGrid, marksSetup, saveMarks } from "./marks";
 import { addAdmissionBlock, admissionLetter, admissionNosLeft, admit, admitSetup, editStudent, profile, saveAdmissionForm } from "./students";
 
 const { autoUpdater } = electronUpdater;
@@ -680,6 +682,24 @@ ipcMain.handle("students:edit", (_event, studentId: unknown, details: unknown) =
 ipcMain.handle("students:letter", (_event, studentId: unknown) => {
   const db = offlineDb();
   return db && typeof studentId === "string" ? admissionLetter(db, studentId) : null;
+});
+ipcMain.handle("marks:setup", () => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !session.permissions.some((p) => p === "marks.view" || p === "marks.enter")) return null;
+  return marksSetup(db, session.permissions.includes("marks.enter"));
+});
+ipcMain.handle("marks:grid", (_event, examId: unknown, sectionId: unknown) => {
+  const db = offlineDb();
+  return db && typeof examId === "string" && typeof sectionId === "string" ? marksGrid(db, examId, sectionId) : null;
+});
+ipcMain.handle("marks:save", (_event, examId: unknown, sectionId: unknown, cells: unknown) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !session.permissions.includes("marks.enter") || typeof examId !== "string" || typeof sectionId !== "string" || !cells || typeof cells !== "object") {
+    return { ok: false, message: "unavailable" };
+  }
+  return saved(saveMarks(db, examId, sectionId, cells as Record<string, MarksCell>));
 });
 ipcMain.handle("print:html", (_event, html: unknown, size: unknown) => printHtml(html, size === "thermal" ? "thermal" : "a4"));
 

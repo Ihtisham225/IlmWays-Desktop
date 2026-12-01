@@ -8,6 +8,7 @@ import { Attendance } from "./screens/Attendance";
 import { Fees } from "./screens/Fees";
 import { Students } from "./screens/Students";
 import { Admit } from "./screens/Admit";
+import { Marks } from "./screens/Marks";
 import mark from "./lib/mark.svg";
 
 const NO_SYNC: SyncStatus = { available: false, running: false, firstSyncDone: false, downloaded: 0, waiting: 0, issues: [], lastSynced: null, error: null };
@@ -43,6 +44,7 @@ export function App({ locale }: { locale: Locale }) {
   const canFees = signedIn && state.session.permissions.some((p) => p === "fee.view" || p === "fee.collect");
   const has = (p: string) => signedIn && state.session.permissions.includes(p);
   const canStudents = has("student.view");
+  const canMarks = has("marks.enter") || has("marks.view");
   const [openStudent, setOpenStudent] = useState<string | null>(null);
   // Offline, the offline work shows by itself; online, when chosen from the bar.
   // The connection never changes the page: the web app stays where it is, and
@@ -65,6 +67,8 @@ export function App({ locale }: { locale: Locale }) {
           <Fees sync={sync} offline={offline} locale={locale} t={t} />
         ) : native === "students" && canStudents && sync.firstSyncDone ? (
           <Students sync={sync} offline={offline} locale={locale} t={t} canAdmit={has("student.create")} canEdit={has("student.edit")} openId={openStudent} />
+        ) : native === "marks" && canMarks && sync.firstSyncDone ? (
+          <Marks sync={sync} offline={offline} locale={locale} t={t} />
         ) : native === "admit" && has("student.create") && sync.firstSyncDone ? (
           <Admit
             sync={sync}
@@ -77,7 +81,7 @@ export function App({ locale }: { locale: Locale }) {
             }}
           />
         ) : native ? (
-          <Home offline={offline} lastContact={state.lastContact} sync={sync} canAttendance={canAttendance} canFees={canFees} canStudents={canStudents} canAdmit={has("student.create")} webShown={state.webShown} locale={locale} t={t} />
+          <Home offline={offline} lastContact={state.lastContact} sync={sync} canAttendance={canAttendance} canFees={canFees} canStudents={canStudents} canAdmit={has("student.create")} canMarks={canMarks} webShown={state.webShown} locale={locale} t={t} />
         ) : offline && !state.webShown ? (
           // Online only (the platform admin): nothing works without the internet.
           <OnlineOnlyOffline t={t} />

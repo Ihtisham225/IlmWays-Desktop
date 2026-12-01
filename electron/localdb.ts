@@ -41,6 +41,11 @@ export const LOCAL_TABLES = {
   payments: ["studentId", "amount", "method", "accountId", "reference", "paidOn", "reversesId"],
   payment_allocations: ["paymentId", "feeChargeId", "amount"],
   receipts: ["paymentId", "receiptNo", "issuedAt", "isCancelled"],
+  // Phase 6: marks entry.
+  subjects: ["name", "nameUr", "code"],
+  exams: ["sessionId", "name", "status", "archivedAt"],
+  exam_class_subjects: ["examId", "classId", "subjectId", "maxMarks", "vivaMaxMarks", "paperKind"],
+  marks: ["enrollmentId", "examClassSubjectId", "obtainedMarks", "writtenMarks", "vivaMarks", "isAbsent", "version"],
 } as const satisfies Record<string, readonly string[]>;
 
 /** The tables as migration 1 made them; later migrations change them from there. */
@@ -111,9 +116,22 @@ const MIGRATIONS: string[] = [
     // Numbers reserved on the server for this PC to hand out offline (D2, D9).
     `create table number_blocks (id text primary key, kind text not null, prefix text not null, first integer not null, last integer not null, next integer not null)`,
   ].join(";\n"),
+  // 3: Phase 6, marks entry.
+  [
+    ...(["subjects", "exams", "exam_class_subjects", "marks"] as const).map((t) => createTable(t, LOCAL_TABLES[t])),
+    `create index exam_class_subjects_exam_idx on exam_class_subjects(exam_id, class_id)`,
+    // The server's own unique key: one mark per student per paper.
+    `create unique index marks_natural_key on marks(enrollment_id, exam_class_subject_id)`,
+  ].join(";\n"),
 ];
 
 export type OutboxOp = { opId: string; action: string; payload: Row };
+
+/** What a marks grid saved here sends (the server's `marks.save`): the cells that changed. */
+export type MarksSavePayload = {
+  examId: string;
+  entries: { enrollmentId: string; examClassSubjectId: string; mark: string; viva: string | null; absent: boolean; version: number | null; legacy: boolean }[];
+};
 
 /** What a payment collected here sends (the server's `payment.record`). */
 export type PaymentRecordPayload = {
@@ -230,6 +248,10 @@ export class LocalDb {
       // The server's own split of a payment this PC wrote in when it was accepted.
       this.db.prepare(`delete from payment_allocations where payment_id = ? and id like 'local:%'`).run(toSql(row.paymentId));
     }
+    if (table === "marks") {
+      // The server's row for a mark this PC wrote in when it was accepted: one per student and paper.
+      this.db.prepare(`delete from marks where enrollment_id = ? and exam_class_subject_id = ? and id <> ?`).run(toSql(row.enrollmentId), toSql(row.examClassSubjectId), id);
+    }
     if (table === "attendance") {
       // The server's id for a mark the PC already holds under its own: one per natural key.
       this.db
@@ -299,12 +321,34 @@ export class LocalDb {
       this.db.prepare("delete from outbox where op_id = ?").run(op.opId);
       if (op.action === "attendance.mark") this.mirrorRegister(op.payload as AttendanceMarkPayload);
       if (op.action === "payment.record" && result) this.mirrorPayment(op.opId, op.payload as PaymentRecordPayload, result as PaymentRecordResult);
+      if (op.action === "marks.save") this.mirrorMarks(op.payload as MarksSavePayload);
       if (op.action === "student.admit" && result) {
         // The number the server gave, when this PC had none to give.
         const { admissionNo } = result as { admissionNo?: string };
         if (admissionNo) this.db.prepare("update students set admission_no = ?, data = json_set(data, '$.admissionNo', ?) where id = ?").run(admissionNo, admissionNo, (op.payload as { studentId: string }).studentId);
       }
     })();
+  }
+
+  /** Marks the server accepted, written in (one version on) until the pull brings the server's rows. */
+  private mirrorMarks(payload: MarksSavePayload) {
+    for (const e of payload.entries) {
+      const num = (v: string) => (v.trim() === "" ? null : Number(v));
+      const written = e.absent ? null : num(e.mark);
+      const viva = e.viva === null || e.absent ? null : num(e.viva);
+      const split = e.viva !== null && !(e.legacy && (e.viva ?? "") === "");
+      const existing = this.db.prepare("select id from marks where enrollment_id = ? and exam_class_subject_id = ?").get(e.enrollmentId, e.examClassSubjectId) as { id: string } | undefined;
+      this.upsert("marks", {
+        id: existing?.id ?? `local:${randomUUID()}`,
+        enrollmentId: e.enrollmentId,
+        examClassSubjectId: e.examClassSubjectId,
+        obtainedMarks: written === null && viva === null ? null : (written ?? 0) + (viva ?? 0),
+        writtenMarks: split ? written : null,
+        vivaMarks: split ? viva : null,
+        isAbsent: e.absent,
+        version: (e.version ?? 0) + 1,
+      });
+    }
   }
 
   /** A payment the server accepted, written in until the pull brings the server's rows. */
@@ -327,7 +371,21 @@ export class LocalDb {
   }
 
   retryOp(opId: string) {
-    this.db.prepare("update outbox set status = 'waiting', message = null where op_id = ?").run(opId);
+    this.db.transaction(() => {
+      const op = this.db.prepare("select action, payload from outbox where op_id = ?").get(opId) as { action: string; payload: string } | undefined;
+      if (op?.action === "marks.save") {
+        // Marks changed elsewhere came back as a conflict, and the pull has
+        // since brought the other version. Trying again means "keep mine":
+        // the same marks, against the version now on the server.
+        const payload = JSON.parse(op.payload) as MarksSavePayload;
+        for (const e of payload.entries) {
+          const row = this.db.prepare("select version from marks where enrollment_id = ? and exam_class_subject_id = ? and id not like 'local:%'").get(e.enrollmentId, e.examClassSubjectId) as { version: number } | undefined;
+          e.version = row?.version ?? null;
+        }
+        this.db.prepare("update outbox set payload = ? where op_id = ?").run(JSON.stringify(payload), opId);
+      }
+      this.db.prepare("update outbox set status = 'waiting', message = null where op_id = ?").run(opId);
+    })();
   }
 
   discardOp(opId: string) {
