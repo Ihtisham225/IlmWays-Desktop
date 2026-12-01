@@ -2,9 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FeeSetup, Ledger, ReceiptSize, ReceiptView, StudentHit, SyncStatus } from "../../shared/types";
 import { formatMoney, minorDigits, toMinor } from "../../shared/fees";
 import { isKey, type Locale, type T } from "../i18n";
-import { ChevronLeft } from "../icons";
 import { ReceiptDocument, receiptHtml } from "../receipt";
-import { SyncLine } from "./SyncLine";
 
 /**
  * Fee collection on the PC: the web's collect screen
@@ -13,7 +11,7 @@ import { SyncLine } from "./SyncLine";
  * 80 mm roll. The same screen online or not; a payment is saved here first
  * and sent at once when online (D8).
  */
-export function Fees({ sync, offline, locale, t }: { sync: SyncStatus; offline: boolean; locale: Locale; t: T }) {
+export function Fees({ sync, locale, t }: { sync: SyncStatus; locale: Locale; t: T }) {
   const [setup, setSetup] = useState<FeeSetup | null>(null);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<StudentHit[]>([]);
@@ -28,7 +26,7 @@ export function Fees({ sync, offline, locale, t }: { sync: SyncStatus; offline: 
 
   useEffect(() => {
     const q = query.trim();
-    if (!q) return setHits([]);
+    if (!q) return void window.ilmways.searchStudents("").then(setHits);
     const timer = setTimeout(() => void window.ilmways.searchStudents(q).then(setHits), 120);
     return () => clearTimeout(timer);
   }, [query, syncMark]);
@@ -46,13 +44,8 @@ export function Fees({ sync, offline, locale, t }: { sync: SyncStatus; offline: 
     <div className="mx-auto w-full max-w-5xl space-y-5 px-6 py-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <button type="button" onClick={() => window.ilmways.setScreen("home")} className="-ms-1 flex items-center gap-1 text-sm text-muted hover:text-ink">
-            <ChevronLeft className="size-4 rtl:rotate-180" />
-            {t("offlineWork")}
-          </button>
           <h1 className="text-xl font-semibold">{t("feesTitle")}</h1>
         </div>
-        <SyncLine sync={sync} offline={offline} locale={locale} t={t} />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[18rem_1fr]">

@@ -1,7 +1,7 @@
 {
   "name": "ilmways-desktop",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "IlmWays for Windows and macOS — keeps a school working when the internet drops",
   "author": "IlmWays <support@ilmways.com>",
   "homepage": "https://www.ilmways.com",

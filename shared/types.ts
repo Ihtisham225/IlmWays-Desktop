@@ -303,7 +303,7 @@ export type MarksGrid = {
 };
 
 /** The window's own screens over the web app. */
-export type NativeScreen = "home" | "attendance" | "fees" | "students" | "admit" | "marks";
+export type NativeScreen = "sync" | "attendance" | "fees" | "students" | "admit" | "marks" | "unavailable";
 
 export type DesktopApi = {
   getState(): Promise<AppState>;
@@ -318,6 +318,11 @@ export type DesktopApi = {
 
   /** Show one of the window's own screens over the web app, or null for the web app. */
   setScreen(screen: NativeScreen | null): void;
+  getScreen(): Promise<NativeScreen | null>;
+  /** A page from this PC's sidebar: the web app's own page online, this PC's offline. */
+  go(screen: NativeScreen): void;
+  /** The screen showing has unsaved changes (coming back online waits for them). */
+  setBusy(busy: boolean): void;
   onScreen(listener: (screen: NativeScreen | null) => void): () => void;
   /** The web app's history, for the bar's back and forward buttons. */
   onWebNav(listener: (nav: WebNav) => void): () => void;

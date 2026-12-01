@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import type { StudentDetails, StudentHit, StudentProfile, SyncStatus } from "../../shared/types";
 import { isKey, type Locale, type T } from "../i18n";
-import { ChevronLeft } from "../icons";
 import { admissionLetterHtml } from "../letter";
-import { SyncLine } from "./SyncLine";
+import { useBusy } from "../Shell";
 
 /**
  * Students on the PC: search, the record, and editing a student's own
@@ -13,7 +12,6 @@ import { SyncLine } from "./SyncLine";
  */
 export function Students({
   sync,
-  offline,
   locale,
   t,
   canAdmit,
@@ -21,7 +19,6 @@ export function Students({
   openId,
 }: {
   sync: SyncStatus;
-  offline: boolean;
   locale: Locale;
   t: T;
   canAdmit: boolean;
@@ -38,7 +35,7 @@ export function Students({
   useEffect(() => setStudentId(openId), [openId]);
   useEffect(() => {
     const q = query.trim();
-    if (!q) return setHits([]);
+    if (!q) return void window.ilmways.searchStudents("").then(setHits);
     const timer = setTimeout(() => void window.ilmways.searchStudents(q).then(setHits), 120);
     return () => clearTimeout(timer);
   }, [query, syncMark]);
@@ -51,14 +48,9 @@ export function Students({
     <div className="mx-auto w-full max-w-5xl space-y-5 px-6 py-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <button type="button" onClick={() => window.ilmways.setScreen("home")} className="-ms-1 flex items-center gap-1 text-sm text-muted hover:text-ink">
-            <ChevronLeft className="size-4 rtl:rotate-180" />
-            {t("offlineWork")}
-          </button>
           <h1 className="text-xl font-semibold">{t("studentsTitle")}</h1>
         </div>
         <div className="flex items-center gap-3">
-          <SyncLine sync={sync} offline={offline} locale={locale} t={t} />
           {canAdmit ? (
             <button type="button" onClick={() => window.ilmways.setScreen("admit")} className="rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-white hover:brightness-110">
               {t("newAdmission")}
@@ -106,6 +98,7 @@ export function Students({
 
 function Record({ student, canEdit, locale, t }: { student: StudentProfile; canEdit: boolean; locale: Locale; t: T }) {
   const [editing, setEditing] = useState(false);
+  useBusy(editing);
   const d = student.details;
   const rows: [string, string][] = [
     [t("admissionNo"), d.admissionNo],
