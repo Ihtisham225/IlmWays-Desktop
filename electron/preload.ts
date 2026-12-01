@@ -43,6 +43,7 @@ const api: DesktopApi = {
   syncNow: () => ipcRenderer.invoke("sync:now"),
   retryIssue: (opId) => ipcRenderer.invoke("sync:retry", opId),
   retryAllIssues: () => ipcRenderer.invoke("sync:retryAll"),
+  reportError: (message, stack) => ipcRenderer.send("report:error", { message, stack }),
   makeBackup: (passphrase) => ipcRenderer.invoke("backup:make", passphrase),
   restoreBackup: (passphrase) => ipcRenderer.invoke("backup:restore", passphrase),
   discardIssue: (opId) => ipcRenderer.invoke("sync:discard", opId),
@@ -73,9 +74,3 @@ const api: DesktopApi = {
 };
 
 contextBridge.exposeInMainWorld("ilmways", api);
-
-// The window's own errors go into the PC's crash reports (Phase 7).
-window.addEventListener("error", (event) => ipcRenderer.send("report:error", { message: String(event.message), stack: event.error?.stack }));
-window.addEventListener("unhandledrejection", (event) =>
-  ipcRenderer.send("report:error", { message: String(event.reason?.message ?? event.reason), stack: event.reason?.stack }),
-);

@@ -331,6 +331,8 @@ export type DesktopApi = {
   onSyncStatus(listener: (status: SyncStatus) => void): () => void;
   syncNow(): Promise<void>;
   retryIssue(opId: string): Promise<void>;
+  /** An error in the window, for the PC's crash reports (Phase 7). */
+  reportError(message: string, stack?: string): void;
   /** Every change the server refused, sent again. */
   retryAllIssues(): Promise<void>;
   /** Save this PC's unsent work to a file, encrypted with the passphrase; `count` changes. */
