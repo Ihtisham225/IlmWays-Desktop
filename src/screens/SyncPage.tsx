@@ -15,6 +15,8 @@ const ISSUE_LABEL: Record<string, "feeIssue" | "attendanceIssue" | "studentIssue
   "marks.save": "marksIssue",
   "payment.record": "feeIssue",
   "attendance.mark": "attendanceIssue",
+  "attendance.scan": "attendanceIssue",
+  "attendance.machine": "attendanceIssue",
   "student.admit": "studentIssue",
   "student.update": "studentEditIssue",
 };

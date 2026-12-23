@@ -47,6 +47,8 @@ export type SyncDeps = {
 
 export const PAGE = 2000;
 const PUSH_BATCH = 200;
+/** A machine's change carries a hundred arrivals, so few go in one request. */
+const MACHINE_BATCH = 3;
 /** The server's answer while another push of the same change is still running: not a refusal, just try later. */
 const BUSY = /already being saved/i;
 
@@ -122,6 +124,9 @@ export function createSync(deps: SyncDeps) {
     for (;;) {
       // Never the same op twice in one run: a busy one waits for the next.
       const ops = db.waitingOps(PUSH_BATCH + sent.size).filter((op) => !sent.has(op.opId)).slice(0, PUSH_BATCH);
+      let machine = 0;
+      const cut = ops.findIndex((op) => op.action === "attendance.machine" && ++machine > MACHINE_BATCH);
+      if (cut > 0) ops.length = cut;
       if (ops.length === 0) return true;
       const reply = await deps.server.push(token, ops);
       if (!settle(reply)) return false;

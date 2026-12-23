@@ -1,6 +1,7 @@
 import { app } from "electron";
 import os from "node:os";
 import type { AdmissionFormSettings, SchoolInfo, SessionInfo } from "../shared/types";
+import type { ScanningInfo } from "./scans";
 import type { SyncServer } from "./sync";
 
 /**
@@ -62,6 +63,7 @@ export function createServer(base: string) {
     reserveNumbers: (token: string, kind: "receipt" | "admission") =>
       call<{ block: { id: string; kind: string; prefix: string; first: number; last: number } | null }>("POST", "/api/desktop/v1/number-blocks", { token, body: { kind } }),
     school: (token: string) => call<{ school: SchoolInfo; admissionForm: AdmissionFormSettings | null }>("GET", "/api/desktop/v1/school", { token }),
+    scanning: (token: string) => call<ScanningInfo>("GET", "/api/desktop/v1/scanning", { token }),
     report: (token: string, report: { kind: "crash" | "error"; message: string; detail: string | null }) =>
       call<{ kept: boolean }>("POST", "/api/desktop/v1/reports", { token, body: { kind: report.kind, message: report.message, detail: report.detail } }),
     status: (token: string, status: { pendingChanges: number; lastSyncedAt: string | null; appVersion: string }) =>

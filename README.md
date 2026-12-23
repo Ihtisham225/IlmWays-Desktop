@@ -94,6 +94,9 @@ shared/              types and rules shared by both sides (with tests)
 electron/fees.ts     fee collection: ledger, collecting, receipt numbers, receipts (tested)
 electron/students.ts admissions and student records (tested)
 electron/marks.ts    marks entry (tested)
+electron/scans.ts    ID cards scanned here, and what the fingerprint machine recorded (tested)
+electron/zk.ts       reads a ZKTeco-type fingerprint machine over the local network (tested
+                     against a stand-in; not yet against a real machine)
 electron/backup.ts   backup and restore of the PC's unsent work (tested)
 electron/reports.ts  crash and error reports (tested)
 src/                 the window's own screens: title bar, sign-in and Sync
