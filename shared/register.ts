@@ -44,6 +44,10 @@ export type AttendanceMarkPayload = {
    * later day is an edit, and sends no "absent" message to parents (D7).
    */
   savedOn: string;
+  /** The server's time when this PC last downloaded attendance. */
+  knownAt?: string | null;
+  /** Enrollments whose scan was made on this PC, so was on the register when it was saved. */
+  seen?: string[];
   entries: { enrollmentId: string; statusId: string }[];
 };
 

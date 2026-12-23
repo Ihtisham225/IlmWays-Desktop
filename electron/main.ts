@@ -1,4 +1,4 @@
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeTheme, powerMonitor, session as electronSession, shell, WebContentsView } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeTheme, powerMonitor, session as electronSession, shell, systemPreferences, WebContentsView } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,8 @@ import { addReceiptBlock, collect, receipt, receiptsLeft, saveSchool } from "./f
 import { RECEIPT_TOP_UP } from "../shared/fees";
 import { marksGrid, marksSetup, saveMarks } from "./marks";
 import { feesPage, receiptKeyFor, studentRows } from "./website";
+import { isLocalAddress, MACHINE_CLOCK_MAX, machineClockOff, machineConfig, machineWaiting, saveMachineConfig, saveScanning, scanCard, scanning, scanSetup, takeReading } from "./scans";
+import { MachineError, readMachine, type MachineErrorCode } from "./zk";
 import { addAdmissionBlock, admissionNosLeft, admit, admitSetup, saveAdmissionForm } from "./students";
 
 const { autoUpdater } = electronUpdater;
@@ -135,6 +137,7 @@ let openingOffline = false;
 const OFFLINE_PAGES: { route: string; needs: string[] }[] = [
   { route: "/students", needs: ["student.view"] },
   { route: "/attendance", needs: ["attendance.mark", "attendance.view"] },
+  { route: "/attendance/scan", needs: ["attendance.mark", "staff_attendance.mark"] },
   { route: "/fees/collect", needs: ["fee.collect", "fee.view"] },
   // Any id keeps the receipt page: the service worker keeps one copy for all ids.
   { route: "/fees/receipts/00000000-0000-0000-0000-000000000000", needs: ["fee.collect", "fee.view"] },
@@ -179,6 +182,16 @@ function ensureWeb(): WebContentsView {
   });
   win!.contentView.addChildView(web);
   const contents = web.webContents;
+
+  // The camera, to scan ID cards: only for the website itself. Everything else stays as Electron has it.
+  contents.session.setPermissionRequestHandler((_contents, permission, decide, details) => {
+    if (permission !== "media") return decide(true);
+    const kinds = "mediaTypes" in details ? (details.mediaTypes ?? []) : [];
+    if (linkTarget(details.requestingUrl, SERVER) !== "window" || kinds.includes("audio")) return decide(false);
+    if (process.platform !== "darwin") return decide(true);
+    // macOS asks the person once, for the app.
+    systemPreferences.askForMediaAccess("camera").then(decide, () => decide(false));
+  });
 
   contents.setWindowOpenHandler(({ url }) => {
     const where = linkTarget(url, SERVER);
@@ -304,6 +317,7 @@ async function signOut(notice?: SignedOutNotice) {
   // Deleted with its key, unless changes made here haven't reached the server yet (D4).
   await sync.idle();
   closeOffline({ forget: true });
+  resetMachine();
   setScreen(null);
   // Best effort: an offline PC still signs itself out; the token then lapses on its own.
   if (stored) void server.logout(stored.token);
@@ -405,6 +419,15 @@ const sync = createSync({
     }
     void server.status(token, { pendingChanges: db.outboxCount(), lastSyncedAt: db.getMeta("lastSynced"), appVersion: app.getVersion() });
 
+    // The school's clock, late times and staff, for scanning without the internet.
+    const scans = scanPermissionsOf(session);
+    if ((scans.student || scans.staff) && Date.now() - Number(db.getMeta("scanningFetched") ?? 0) > 5 * 60_000) {
+      const reply = await server.scanning(token);
+      if (reply.kind === "ok") {
+        saveScanning(db, reply.data);
+        db.setMeta("scanningFetched", String(Date.now()));
+      }
+    }
     const people = studentPermissionsOf(session);
     if ((fees.canView || people.canView) && Date.now() - Number(db.getMeta("schoolFetched") ?? 0) > 60 * 60_000) {
       const reply = await server.school(token);
@@ -468,6 +491,105 @@ const feePermissionsOf = (session: SessionInfo) => ({
   canView: session.permissions.includes("fee.view") || session.permissions.includes("fee.collect"),
   canCollect: session.permissions.includes("fee.collect"),
 });
+
+const scanPermissionsOf = (session: SessionInfo) => ({
+  student: session.permissions.includes("attendance.mark"),
+  staff: session.permissions.includes("staff_attendance.mark"),
+});
+
+/* ------------------------------------------------------------------ */
+/* The fingerprint machine                                             */
+/* ------------------------------------------------------------------ */
+
+const MACHINE_EVERY_MS = 60_000;
+/** A machine whose log is full may drop an old record for each new one: the count alone is not trusted for longer. */
+const MACHINE_FULL_READ_MS = 10 * 60_000;
+type MachineState = { lastRead: string | null; error: MachineErrorCode | "clock" | null; clockOff: number };
+const machineIdle = (): MachineState => ({ lastRead: null, error: null, clockOff: 0 });
+let machine = machineIdle();
+/** The log's size when it was last read whole, and when that was. */
+let machineSeen: { count: number; at: number } | null = null;
+let machineReading: Promise<void> | null = null;
+
+/** The machine's records name both students and staff, so whoever sends them must be able to mark both. */
+function machineDb() {
+  const session = signedInSession();
+  const can = session ? scanPermissionsOf(session) : null;
+  return can?.student && can.staff ? offlineDb() : null;
+}
+
+function resetMachine() {
+  machine = machineIdle();
+  machineSeen = null;
+}
+
+/** Reads the machine and keeps what is new; with or without the internet. One reading at a time. */
+function readMachineNow(): Promise<void> {
+  machineReading ??= doReadMachine()
+    .catch((error) => console.error("[machine]", error))
+    .finally(() => (machineReading = null));
+  return machineReading;
+}
+
+async function doReadMachine() {
+  const db = machineDb();
+  const config = db ? machineConfig(db) : null;
+  if (!db || !config) return;
+  const known = machineSeen && Date.now() - machineSeen.at < MACHINE_FULL_READ_MS ? machineSeen.count : null;
+  try {
+    const reading = await readMachine(config, known);
+    // Signed out, or set up afresh, while the machine was answering.
+    if (machineDb() !== db || JSON.stringify(machineConfig(db)) !== JSON.stringify(config)) return;
+    const { taken, ahead, clockWrong } = takeReading(db, reading);
+    // Records a little ahead of time are left on the machine, so the next reading must look again.
+    if (reading.count !== known) machineSeen = ahead > 0 ? null : { count: reading.count, at: Date.now() };
+    machine = { lastRead: new Date().toISOString(), error: clockWrong ? "clock" : null, clockOff: machineClockOff(db, reading.clock) };
+    if (taken > 0) saved({ ok: true });
+  } catch (error) {
+    if (!(error instanceof MachineError)) throw error;
+    machine = { ...machine, error: error.code };
+  }
+}
+
+function machineStatus() {
+  if (!signedInSession()) return null;
+  const db = machineDb();
+  const config = db ? machineConfig(db) : null;
+  return {
+    config: config ? { host: config.host, port: config.port, hasKey: config.key > 0 } : null,
+    allowed: db !== null,
+    lastRead: machine.lastRead,
+    error: machine.error,
+    clockOff: machine.clockOff,
+    waiting: db ? machineWaiting(db) : 0,
+  };
+}
+
+async function saveMachine(input: unknown): Promise<{ ok: true } | { ok: false; message: string }> {
+  const db = machineDb();
+  if (!db || !scanning(db)) return { ok: false, message: "unavailable" };
+  const raw = (input ?? {}) as { host?: unknown; port?: unknown; key?: unknown };
+  const host = typeof raw.host === "string" ? raw.host.trim() : "";
+  const port = typeof raw.port === "number" && Number.isInteger(raw.port) && raw.port > 0 && raw.port < 65536 ? raw.port : 0;
+  if (!isLocalAddress(host) || !port) return { ok: false, message: "address" };
+  const before = machineConfig(db);
+  const typed = typeof raw.key === "string" && /^\d{1,9}$/.test(raw.key) ? Number(raw.key) : null;
+  // A saved key goes only to the machine it was given for.
+  const key = typed ?? (before?.host === host ? before.key : 0);
+  try {
+    const reading = await readMachine({ host, port, key });
+    if (Math.abs(machineClockOff(db, reading.clock)) > MACHINE_CLOCK_MAX) return { ok: false, message: "clock" };
+  } catch (error) {
+    if (error instanceof MachineError) return { ok: false, message: error.code };
+    throw error;
+  }
+  if (machineDb() !== db || !saveMachineConfig(db, { host, port, key })) return { ok: false, message: "unavailable" };
+  resetMachine();
+  // A reading of the old setup may still be running; the new one follows it.
+  await machineReading;
+  await readMachineNow();
+  return { ok: true };
+}
 
 /** The offline copy, when the signed-in account keeps one. */
 const offlineDb = () => (sync.status().available ? currentOffline() : null);
@@ -672,6 +794,37 @@ webHandle("web:attendance:register", null, (sectionId, date) => attendanceRegist
 // saveRegister checks the person's permissions and the day itself.
 webHandle("web:attendance:save", { ok: false, message: "unavailable" } as SaveResult, (input) => saveRegister(input));
 
+const cardCode = (code: unknown) => (typeof code === "string" && /^[a-z0-9]{8,40}$/.test(code) ? code : null);
+webHandle("web:scanning:setup", null, () => {
+  const session = signedInSession();
+  const db = offlineDb();
+  if (!session || !db || !db.firstSyncDone(["card_codes"])) return null;
+  const can = scanPermissionsOf(session);
+  return can.student || can.staff ? scanSetup(db, can) : null;
+});
+webHandle("web:scanning:scan", null, (code) => {
+  const session = signedInSession();
+  const db = offlineDb();
+  const text = cardCode(code);
+  if (!session || !db || !text) return null;
+  const can = scanPermissionsOf(session);
+  if (!can.student && !can.staff) return null;
+  const result = scanCard(db, text, can);
+  if (result && "arrivedAt" in result) saved({ ok: true });
+  return result;
+});
+
+webHandle("web:machine:status", null, () => machineStatus());
+webHandle("web:machine:save", { ok: false, message: "unavailable" } as { ok: true } | { ok: false; message: string }, (input) => saveMachine(input));
+webHandle("web:machine:remove", undefined, () => {
+  machineDb()?.setMeta("machine", null);
+  resetMachine();
+});
+webHandle("web:machine:read", null, async () => {
+  await readMachineNow();
+  return machineStatus();
+});
+
 webHandle("web:fees:page", null, (input) => {
   const session = signedInSession();
   const db = offlineDb();
@@ -845,6 +998,8 @@ if (!app.requestSingleInstanceLock()) {
     }
     await check();
     setInterval(() => void check(), CHECK_EVERY_MS);
+    void readMachineNow();
+    setInterval(() => void readMachineNow(), MACHINE_EVERY_MS);
     powerMonitor.on("resume", () => void check());
 
     if (app.isPackaged) {

@@ -103,6 +103,16 @@ function exposeWebBridge() {
       register: (sectionId: string, date: string) => ipcRenderer.invoke("web:attendance:register", sectionId, date),
       save: (input: unknown) => ipcRenderer.invoke("web:attendance:save", input),
     },
+    scanning: {
+      setup: () => ipcRenderer.invoke("web:scanning:setup"),
+      scan: (code: string) => ipcRenderer.invoke("web:scanning:scan", code),
+    },
+    machine: {
+      status: () => ipcRenderer.invoke("web:machine:status"),
+      save: (input: unknown) => ipcRenderer.invoke("web:machine:save", input),
+      remove: () => ipcRenderer.invoke("web:machine:remove"),
+      read: () => ipcRenderer.invoke("web:machine:read"),
+    },
     marks: {
       setup: () => ipcRenderer.invoke("web:marks:setup"),
       grid: (examId: string, sectionId: string) => ipcRenderer.invoke("web:marks:grid", examId, sectionId),

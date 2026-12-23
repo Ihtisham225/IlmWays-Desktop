@@ -45,6 +45,8 @@ export const LOCAL_TABLES = {
   subjects: ["name", "nameUr", "code"],
   exams: ["sessionId", "name", "status", "archivedAt"],
   exam_class_subjects: ["examId", "classId", "subjectId", "maxMarks", "vivaMaxMarks", "paperKind"],
+  // Scanning ID cards: a hash of each card's code, never the code itself.
+  card_codes: ["codeHash", "studentId", "userId", "revokedAt"],
   marks: ["enrollmentId", "examClassSubjectId", "obtainedMarks", "writtenMarks", "vivaMarks", "isAbsent", "version"],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -122,6 +124,16 @@ const MIGRATIONS: string[] = [
     `create index exam_class_subjects_exam_idx on exam_class_subjects(exam_id, class_id)`,
     // The server's own unique key: one mark per student per paper.
     `create unique index marks_natural_key on marks(enrollment_id, exam_class_subject_id)`,
+  ].join(";\n"),
+  // 4: ID cards scanned here, and the fingerprint machine.
+  [
+    createTable("card_codes", LOCAL_TABLES.card_codes),
+    `create index card_codes_hash_idx on card_codes(code_hash)`,
+    // Each scan made on this PC, kept after it is sent; `at` in ms, day and clock the school's.
+    `create table scans (op_id text primary key, kind text not null, person_id text not null, enrollment_id text, name text not null, status text not null, day text not null, clock text not null, at integer not null)`,
+    `create index scans_day_idx on scans(day, kind, person_id)`,
+    // Records already taken from the machine, whose own log is never cleared.
+    `create table machine_log (number integer not null, at text not null, primary key (number, at)) without rowid`,
   ].join(";\n"),
 ];
 
@@ -394,6 +406,7 @@ export class LocalDb {
       for (const table of ["enrollments", "students"] as const) {
         this.db.prepare(`delete from ${table} where json_extract(data, '$.__local') = ?`).run(opId);
       }
+      this.db.prepare("delete from scans where op_id = ?").run(opId);
       this.db.prepare("delete from outbox where op_id = ?").run(opId);
     })();
   }
@@ -448,7 +461,17 @@ export class LocalDb {
       admissionNo: r.admissionNo,
       rollNo: r.rollNo,
       statusId: r.statusId,
+      arrivedAt: null as string | null,
     }));
+
+    // Cards scanned here fill what nobody has marked, as they do on the server.
+    const arrivals = this.arrivals(date);
+    for (const entry of entries) {
+      const arrival = arrivals.get(entry.enrollmentId);
+      if (!arrival) continue;
+      entry.statusId ??= arrival.status;
+      entry.arrivedAt = arrival.clock;
+    }
 
     const ops = this.db
       .prepare("select payload, status, message from outbox where register_key = ? order by seq")
@@ -460,6 +483,17 @@ export class LocalDb {
       issue = op.status === "issue" ? (op.message ?? "") : null;
     }
     return { sectionId, date, entries, waiting: ops.length > 0, issue };
+  }
+
+  /** Each student's first scan on this PC that day, by enrollment. Refused scans are not arrivals. */
+  private arrivals(date: string): Map<string, { status: string; clock: string }> {
+    const rows = this.db
+      .prepare(
+        `select s.enrollment_id as id, s.status, s.clock, min(s.at) from scans s left join outbox o on o.op_id = s.op_id
+         where s.day = ? and s.enrollment_id is not null and ifnull(o.status, 'sent') <> 'issue' group by s.enrollment_id`,
+      )
+      .all(date) as { id: string; status: string; clock: string }[];
+    return new Map(rows.map((r) => [r.id, r]));
   }
 
   /**
@@ -481,6 +515,10 @@ export class LocalDb {
       .prepare("select c.name || ' — ' || s.name as label from sections s join classes c on c.id = s.class_id where s.id = ?")
       .get(input.sectionId) as { label: string } | undefined;
     const payload: AttendanceMarkPayload = { sectionId: input.sectionId, date: input.date, period: null, savedOn: input.savedOn, entries: input.entries };
+    // What this register did not show: a card scanned elsewhere since the last download is not undone by it.
+    payload.knownAt = this.getSyncState("attendance").since;
+    const arrivals = this.arrivals(input.date);
+    payload.seen = input.entries.map((e) => e.enrollmentId).filter((id) => arrivals.has(id));
     const key = registerKey(input.sectionId, input.date);
     const opId = randomUUID();
 

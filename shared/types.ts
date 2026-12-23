@@ -100,6 +100,8 @@ export type RegisterEntry = {
   admissionNo: string;
   rollNo: number | null;
   statusId: string | null;
+  /** When their card was first scanned on this PC that day, HH:MM. */
+  arrivedAt: string | null;
 };
 
 export type Register = {
